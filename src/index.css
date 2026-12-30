@@ -1,0 +1,2384 @@
+@import "tailwindcss";
+
+:root {
+  /* 2-Color Risograph Cosmic Palette */
+  --paper: #0A0F14;           /* 우주 검정 */
+  --water-mid: #101720;
+  --water-surface: #3F6FC4;   /* 코발트 */
+  --sheet: #0E141B;
+  --surface: #111820;
+  --ink: #F5F5EF;             /* 종이 흰색 */
+  --muted: #B8C2CC;
+  --cobalt: #4680FF;          /* 코발트 */
+  --cobalt-bright: #7AA7FF;   /* 스카이 코발트 */
+  --cobalt-deep: #24488B;
+  --lime: #4680FF;            /* 블루 통일 */
+  --cobalt-glow: rgba(63, 111, 196, 0.2);
+  --rule: rgba(245, 245, 239, 0.28);
+  --rule-soft: rgba(245, 245, 239, 0.14);
+  --specular: rgba(245, 245, 239, 0.12);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --font-serif: "Bodoni Moda", "Noto Serif KR", Georgia, serif;
+  --font-script: "Caveat", cursive;
+  --font-sans: "Nunito", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+    text-shadow: none;
+  }
+
+  /* Native pointer preserved for zero-lag responsiveness */
+  ::selection {
+    background-color: #4680FF;
+    color: #F5F5F2;
+  }
+
+  input,
+  textarea,
+  select {
+    color-scheme: dark;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-script {
+  font-family: var(--font-script);
+}
+
+.font-ui {
+  font-family: var(--font-sans);
+}
+
+/* Solid matte editorial print panels (zero glass, zero backdrop blur) */
+.marine-glass {
+  background: #0E151D;
+  border: 1px solid rgba(245, 245, 239, 0.22);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+.marine-glass-deep {
+  background: #0A0F14;
+  border: none;
+  box-shadow: 0 24px 68px rgba(0, 0, 0, 0.72);
+}
+
+/* Header: transparent with subtle top darkening */
+.marine-glass-bar {
+  background: linear-gradient(
+    180deg,
+    rgba(10, 15, 20, 0.78) 0%,
+    rgba(10, 15, 20, 0.22) 65%,
+    rgba(10, 15, 20, 0) 100%
+  );
+  border: none;
+  box-shadow: none;
+}
+
+.marine-hairline-b,
+.marine-hairline-t {
+  border: none;
+  background-image: none;
+}
+
+.specimen-vignette {
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.62);
+}
+
+.submerged-beam {
+  background: none;
+}
+
+/* Crisp grounded matte shadow under printed shelf books */
+.shelf-reflection {
+  background: radial-gradient(
+    ellipse 56% 40% at 50% 50%,
+    rgba(0, 0, 0, 0.72) 0%,
+    transparent 76%
+  );
+  filter: blur(14px);
+}
+
+/* Crisp matte riso sticker labels & buttons (rounded sans-serif) */
+.lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border: 1px solid rgba(245, 245, 239, 0.65);
+  border-radius: 999px;
+  padding: 0.32rem 0.85rem;
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: #0A0F14;
+  color: #F5F5EF;
+}
+
+.lbl-cobalt {
+  background: #F5F5EF;
+  border-color: #F5F5EF;
+  color: #0A0F14;
+}
+
+.lbl-muted {
+  color: #0A0F14;
+  background: #F5F5EF;
+  border-color: #F5F5EF;
+}
+
+.lbl-sheet {
+  background: #3F6FC4;
+  border-color: #3F6FC4;
+  color: #F5F5EF;
+}
+
+/* Subtle crisp legibility shadow over high-contrast cobalt/lime riso print */
+.ocean-text-shadow {
+  text-shadow: 0 1px 10px rgba(10, 15, 20, 0.85), 0 0 20px rgba(10, 15, 20, 0.65);
+}
+
+/* Paper grain turned off so the attached photograph stays crisp */
+.paper-grain {
+  display: none;
+}
+
+/* Mask-slide reveal system (no opacity fades!) */
+.mask-clip {
+  overflow: hidden;
+  display: block;
+}
+
+@keyframes maskSlideUp {
+  0% {
+    transform: translateY(105%);
+  }
+  100% {
+    transform: translateY(0%);
+  }
+}
+
+@keyframes clipRevealLeft {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes clipRevealUp {
+  0% {
+    clip-path: inset(100% 0 0 0);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes sheetScaleReveal {
+  0% {
+    clip-path: circle(0% at var(--reveal-x, 50%) var(--reveal-y, 50%));
+    transform: scale(0.988);
+  }
+  100% {
+    clip-path: circle(155% at var(--reveal-x, 50%) var(--reveal-y, 50%));
+    transform: scale(1);
+  }
+}
+
+@keyframes inkBlotExpand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.08);
+    clip-path: circle(45% at 50% 50%);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.2);
+    clip-path: circle(50% at 50% 50%);
+  }
+}
+
+/* Calm water-ripple transition ring for Character -> Pair Detail View */
+@keyframes calmWaveRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.15);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(4.8);
+    opacity: 0;
+  }
+}
+
+.pair-wave-ring {
+  position: fixed;
+  width: 34vmax;
+  height: 34vmax;
+  border-radius: 50%;
+  border: 1.5px solid rgba(96, 165, 250, 0.85);
+  box-shadow:
+    0 0 42px rgba(59, 114, 255, 0.35),
+    inset 0 0 28px rgba(59, 114, 255, 0.25);
+  pointer-events: none;
+  z-index: 41;
+  animation: calmWaveRing 0.85s var(--ease) forwards;
+}
+
+.pair-wave-ring-delayed {
+  animation-delay: 0.14s;
+  border-color: rgba(147, 197, 253, 0.6);
+}
+
+/* Bianco Intro Signature Stroke */
+@keyframes biancoStrokeDraw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes biancoFillIn {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes biancoCurtainOut {
+  0% {
+    clip-path: inset(0 0 0 0);
+  }
+  100% {
+    clip-path: inset(0 0 100% 0);
+  }
+}
+
+.bianco-stroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: biancoStrokeDraw 1.65s cubic-bezier(0.28, 0.08, 0.2, 1) forwards;
+}
+
+.bianco-fill-sweep {
+  clip-path: inset(0 100% 0 0);
+  animation: biancoFillIn 0.85s 1.25s var(--ease) forwards;
+}
+
+.bianco-intro-exit {
+  animation: biancoCurtainOut 0.68s var(--ease) forwards;
+}
+
+.anim-mask-up {
+  animation: maskSlideUp 0.62s var(--ease) both;
+}
+
+.anim-mask-up-d1 {
+  animation: maskSlideUp 0.62s 0.08s var(--ease) both;
+}
+
+.anim-mask-up-d2 {
+  animation: maskSlideUp 0.62s 0.16s var(--ease) both;
+}
+
+.anim-clip-up {
+  animation: clipRevealUp 0.52s var(--ease) both;
+}
+
+.anim-clip-left {
+  animation: clipRevealLeft 0.5s var(--ease) both;
+}
+
+.anim-sheet-reveal {
+  animation: sheetScaleReveal 0.68s var(--ease) both;
+}
+
+/* 3D Bookshelf stage */
+.shelf-stage {
+  perspective: 1650px;
+  perspective-origin: 50% 42%;
+}
+
+.shelf-track {
+  transform-style: preserve-3d;
+}
+
+.book-3d {
+  transform-style: preserve-3d;
+  transition: transform 0.52s var(--ease), box-shadow 0.52s var(--ease);
+  will-change: transform;
+}
+
+.book-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.book-spine-text {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+}
+
+/* Safe HTML rendered log prose */
+.log-prose {
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  line-height: 1.85;
+  color: var(--ink);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.log-prose p {
+  margin-bottom: 1.15em;
+}
+
+.log-prose h1,
+.log-prose h2,
+.log-prose h3 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  line-height: 1.3;
+  margin-top: 1.6em;
+  margin-bottom: 0.6em;
+  color: #EDF3FF;
+}
+
+.log-prose h1 {
+  font-size: 1.75rem;
+}
+
+.log-prose h2 {
+  font-size: 1.4rem;
+}
+
+.log-prose h3 {
+  font-size: 1.18rem;
+}
+
+.log-prose blockquote {
+  margin: 1.6em 0;
+  padding: 0.9rem 1.25rem;
+  border-radius: 0.75rem;
+  border: none;
+  font-style: italic;
+  color: #C4D6F5;
+  background-color: rgba(143, 211, 255, 0.08);
+}
+
+.log-prose hr {
+  border: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(143, 211, 255, 0.25), transparent);
+  margin: 2rem 0;
+}
+
+.log-prose ul,
+.log-prose ol {
+  padding-left: 1.4rem;
+  margin-bottom: 1.2em;
+}
+
+.log-prose ul {
+  list-style: disc;
+}
+
+.log-prose ol {
+  list-style: decimal;
+}
+
+.log-prose a {
+  color: #7AA7FF;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.log-prose figure[data-inline-asset] {
+  margin: 1.6rem 0;
+  position: relative;
+}
+
+.log-prose figure[data-inline-asset] img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.log-prose figure[data-inline-asset] figcaption {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 0.45rem;
+}
+
+.log-prose pre,
+.log-prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875rem;
+  background: rgba(143, 211, 255, 0.1);
+  color: #D7E5FF;
+}
+
+.log-prose code {
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+}
+
+.log-prose pre {
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  border-radius: 8px;
+  margin: 1.2rem 0;
+}
+
+/* Ink blot mask layer */
+.ink-blot-overlay {
+  position: fixed;
+  width: 90vmax;
+  height: 90vmax;
+  border-radius: 50%;
+  background: var(--sheet);
+  pointer-events: none;
+  z-index: 39;
+  filter: url(#ink-blot-filter);
+  animation: inkBlotExpand 0.62s var(--ease) forwards;
+}
+
+/* Full-body Pair Hover Inspector (pure clip-path / translateX reveal, no opacity fades) */
+.inspector-reveal-left {
+  clip-path: inset(0 100% 0 0);
+  transform: translateX(-14px);
+  transition: clip-path 0.44s var(--ease), transform 0.44s var(--ease);
+  pointer-events: none;
+}
+
+.inspector-reveal-left[data-active="true"] {
+  clip-path: inset(0 0 0 0);
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.inspector-reveal-right {
+  clip-path: inset(0 0 0 100%);
+  transform: translateX(14px);
+  transition: clip-path 0.44s var(--ease), transform 0.44s var(--ease);
+  pointer-events: none;
+}
+
+.inspector-reveal-right[data-active="true"] {
+  clip-path: inset(0 0 0 0);
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+/* Very slow twinkling white starburst sparkle decoration */
+@keyframes sparkleTwinkle {
+  0%, 100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.26;
+    transform: scale(0.84);
+  }
+}
+
+.sparkle-twinkle {
+  animation: sparkleTwinkle 8s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-mask-up,
+  .anim-mask-up-d1,
+  .anim-mask-up-d2,
+  .anim-clip-up,
+  .anim-clip-left,
+  .anim-sheet-reveal,
+  .ink-blot-overlay,
+  .bianco-stroke,
+  .bianco-fill-sweep,
+  .bianco-intro-exit,
+  .pair-wave-ring,
+  .sparkle-twinkle {
+    animation: none !important;
+    clip-path: none !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+
+  .book-3d,
+  .inspector-reveal-left,
+  .inspector-reveal-right {
+    transition: none !important;
+  }
+}
+
+/* ================================================================
+   HOME: Sunny Sky 3D Flip Tamagotchi & Analog Scrapbook Dossier
+   ================================================================ */
+.font-pixel {
+  font-family: "Silkscreen", "Noto Sans KR", monospace;
+}
+
+.font-hand {
+  font-family: "Gaegu", "Caveat", "Noto Sans KR", cursive;
+}
+
+.font-poster {
+  font-family: "Black Han Sans", "Noto Sans KR", sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.home-retro-bg {
+  background-color: #3B96DE;
+}
+
+.home-retro-input {
+  color-scheme: light;
+}
+
+/* Soft highlighter emphasis on handwritten scrapbook notes */
+.marker-highlight {
+  background: linear-gradient(transparent 56%, rgba(154, 212, 255, 0.72) 56%, rgba(154, 212, 255, 0.72) 94%, transparent 94%);
+  padding: 0 3px;
+}
+
+.marker-highlight-lime {
+  background: linear-gradient(transparent 54%, rgba(215, 245, 130, 0.8) 54%, rgba(215, 245, 130, 0.8) 94%, transparent 94%);
+  padding: 0 3px;
+}
+
+.sky-nav-shadow {
+  text-shadow: 0 1px 8px rgba(14, 52, 108, 0.45);
+}
+
+/* 3D Perspective Stage for the paired Front/Back Angel Tamagotchi photos */
+.tama-3d-stage {
+  perspective: 1150px;
+}
+
+.tama-3d-rig {
+  position: relative;
+  transform-style: preserve-3d;
+  animation: tamagotchi7sLoop 7s linear infinite;
+  will-change: transform;
+}
+
+.tama-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.tama-face-back {
+  transform: rotateY(180deg);
+}
+
+/*
+ * Exact 7-second loop:
+ *  0.0s - 5.2s (0% - 74.3%): tilted gently, floating & soft left-right sway
+ *  5.2s - 6.9s (74.3% - 98.5%): smooth 360-degree Y-axis spin revealing back cover
+ *  6.9s - 7.0s (98.5% - 100%): settles seamlessly back to initial pose
+ */
+@keyframes tamagotchi7sLoop {
+  0% {
+    transform: translateY(0px) rotateZ(-5deg) rotateY(-8deg) rotateX(4deg);
+  }
+  18% {
+    transform: translateY(-9px) rotateZ(-1.5deg) rotateY(7deg) rotateX(2deg);
+  }
+  36% {
+    transform: translateY(-2px) rotateZ(-6deg) rotateY(-10deg) rotateX(5deg);
+  }
+  55% {
+    transform: translateY(-11px) rotateZ(0.5deg) rotateY(9deg) rotateX(1deg);
+  }
+  74.3% {
+    transform: translateY(-4px) rotateZ(-4deg) rotateY(0deg) rotateX(3deg);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1);
+  }
+  86.5% {
+    transform: translateY(-6px) rotateZ(2deg) rotateY(180deg) rotateX(2deg);
+  }
+  98.5% {
+    transform: translateY(0px) rotateZ(-5deg) rotateY(352deg) rotateX(4deg);
+    animation-timing-function: ease-out;
+  }
+  100% {
+    transform: translateY(0px) rotateZ(-5deg) rotateY(352deg) rotateX(4deg);
+  }
+}
+
+/* Subtle delayed pendulum follow-through on the floating container */
+.tama-float-anchor {
+  transform-origin: top center;
+  animation: tamaHangSway 7s ease-in-out infinite;
+}
+
+@keyframes tamaHangSway {
+  0%, 100% { transform: rotate(-1.5deg); }
+  25% { transform: rotate(1.6deg); }
+  50% { transform: rotate(-2deg); }
+  78% { transform: rotate(2.2deg); }
+  92% { transform: rotate(-0.8deg); }
+}
+
+.tama-hotspot:active {
+  transform: scale(0.9);
+  background-color: rgba(16, 48, 108, 0.14);
+}
+
+.scrapbook-shadow {
+  filter: drop-shadow(0 18px 28px rgba(10, 42, 92, 0.28));
+}
+
+@keyframes petBob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes petJump {
+  0%, 100% { transform: translateY(0px); }
+  35% { transform: translateY(-9px); }
+  70% { transform: translateY(-2px); }
+}
+
+@keyframes charmSway {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+
+@keyframes petFloatUp {
+  0% { transform: translateY(4px); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateY(-16px); opacity: 0; }
+}
+
+.pet-idle {
+  animation: petBob 1.8s steps(2, end) infinite;
+}
+
+.pet-sleep {
+  animation: petBob 3.2s steps(2, end) infinite;
+}
+
+.pet-play {
+  animation: petJump 0.52s steps(3, end) 2;
+}
+
+.pet-eat {
+  animation: petJump 0.4s steps(3, end) 2;
+}
+
+.pet-float {
+  animation: petFloatUp 1.2s steps(4, end) forwards;
+}
+
+.charm-sway {
+  transform-origin: top center;
+  animation: charmSway 4.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tama-3d-rig,
+  .tama-float-anchor,
+  .pet-idle,
+  .pet-sleep,
+  .pet-play,
+  .pet-eat,
+  .pet-float,
+  .charm-sway {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* ================================================================
+   LOG ARCHIVE: Illustrated Ring-Binder Spread (Zero Coded Boxes)
+   ================================================================ */
+.binder-backdrop {
+  background-color: #4D647F;
+}
+
+.binder-tape-strip {
+  background: rgba(235, 228, 206, 0.72);
+  box-shadow: 0 2px 6px rgba(28, 36, 48, 0.14);
+  clip-path: polygon(
+    2% 4%, 18% 0%, 42% 5%, 69% 1%, 96% 6%,
+    99% 28%, 95% 58%, 100% 94%, 78% 100%, 48% 95%,
+    20% 99%, 1% 92%, 4% 61%, 0% 30%
+  );
+}
+
+.binder-perspective {
+  perspective: 1950px;
+}
+
+.binder-input {
+  color-scheme: light;
+}
+
+/* Subtle paper-edge deckle for mobile stacked paper sheets */
+.binder-mobile-sheet {
+  background-color: #F7F4EA;
+  box-shadow: 0 18px 40px rgba(17, 26, 38, 0.38);
+}
+
+.binder-mobile-ruled {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 29px,
+    rgba(116, 138, 166, 0.2) 29px,
+    rgba(116, 138, 166, 0.2) 30px
+  );
+}
+
+@keyframes binderFlipNext {
+  0% {
+    transform: rotateY(12deg) scale(0.988);
+    filter: brightness(0.94);
+  }
+  100% {
+    transform: rotateY(0deg) scale(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes binderFlipPrev {
+  0% {
+    transform: rotateY(-12deg) scale(0.988);
+    filter: brightness(0.94);
+  }
+  100% {
+    transform: rotateY(0deg) scale(1);
+    filter: brightness(1);
+  }
+}
+
+.binder-flip-next {
+  transform-origin: center center;
+  animation: binderFlipNext 0.44s cubic-bezier(0.22, 0.85, 0.25, 1) both;
+}
+
+.binder-flip-prev {
+  transform-origin: center center;
+  animation: binderFlipPrev 0.44s cubic-bezier(0.22, 0.85, 0.25, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .binder-flip-next,
+  .binder-flip-prev {
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}
+
+/* ================================================================
+   HOME: Deep-Sea Expedition Record Archive (Poster + Unfolding Paper)
+   ================================================================ */
+.abyss-home-frame {
+  background-color: #F5F5F2;
+  color: #0B0B0D;
+}
+
+.abyss-panel {
+  background-color: #0B0B0D;
+  color: #F5F5F2;
+}
+
+/* Underwater gentle float + tilt for the centerpiece TITLE button (~5.6s) */
+@keyframes abyssTitleFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-0.9deg);
+  }
+  28% {
+    transform: translate3d(0, -10px, 0) rotate(0.75deg);
+  }
+  56% {
+    transform: translate3d(0, -3px, 0) rotate(-0.45deg);
+  }
+  82% {
+    transform: translate3d(0, -8px, 0) rotate(0.95deg);
+  }
+}
+
+.abyss-title-float {
+  animation: abyssTitleFloat 5.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Slow, quiet edge drift for the two oil-pastel manta rays */
+@keyframes abyssRayDriftA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-4deg);
+  }
+  50% {
+    transform: translate3d(-12px, 10px, 0) rotate(1.5deg);
+  }
+}
+
+@keyframes abyssRayDriftB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(3deg);
+  }
+  50% {
+    transform: translate3d(10px, -11px, 0) rotate(-2.5deg);
+  }
+}
+
+.abyss-ray-drift-a {
+  animation: abyssRayDriftA 11s ease-in-out infinite;
+  will-change: transform;
+}
+
+.abyss-ray-drift-b {
+  animation: abyssRayDriftB 9.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Multi-stage crumpled paper ball -> flat creased sheet unfold (~1.22s) */
+@keyframes abyssPaperUnfold {
+  0% {
+    transform: scale(0.14) rotate(-24deg);
+    clip-path: polygon(
+      36% 18%, 62% 14%, 78% 33%, 84% 58%,
+      69% 82%, 44% 87%, 22% 71%, 15% 44%, 25% 24%
+    );
+    box-shadow: 0 26px 46px rgba(0, 0, 0, 0.78);
+    filter: brightness(0.76) contrast(1.16);
+  }
+  24% {
+    transform: scale(0.36) rotate(11deg);
+    clip-path: polygon(
+      22% 9%, 55% 2%, 86% 18%, 94% 54%,
+      79% 91%, 38% 97%, 9% 74%, 6% 36%, 16% 16%
+    );
+    box-shadow: 0 30px 64px rgba(0, 0, 0, 0.72);
+    filter: brightness(0.84) contrast(1.12);
+  }
+  52% {
+    transform: scale(0.72) rotate(-4.5deg);
+    clip-path: polygon(
+      4% 6%, 48% 0%, 96% 4%, 99% 46%,
+      93% 96%, 51% 99%, 5% 94%, 1% 52%
+    );
+    box-shadow: 0 32px 72px rgba(0, 0, 0, 0.66);
+    filter: brightness(0.92) contrast(1.06);
+  }
+  78% {
+    transform: scale(0.97) rotate(1.1deg);
+    clip-path: polygon(
+      1% 1%, 50% 0%, 99% 1%, 100% 49%,
+      99% 99%, 50% 100%, 1% 99%, 0% 50%
+    );
+    box-shadow: 0 28px 78px rgba(0, 0, 0, 0.64);
+    filter: brightness(0.98) contrast(1.02);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    clip-path: polygon(
+      0% 0%, 50% 0%, 100% 0%, 100% 50%,
+      100% 100%, 50% 100%, 0% 100%, 0% 50%
+    );
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.68);
+    filter: brightness(1) contrast(1);
+  }
+}
+
+/* Reverse crumple back into a compact paper ball (~0.64s) */
+@keyframes abyssPaperCrumple {
+  0% {
+    transform: scale(1) rotate(0deg);
+    clip-path: polygon(
+      0% 0%, 50% 0%, 100% 0%, 100% 50%,
+      100% 100%, 50% 100%, 0% 100%, 0% 50%
+    );
+    filter: brightness(1) contrast(1);
+    opacity: 1;
+  }
+  38% {
+    transform: scale(0.68) rotate(5deg);
+    clip-path: polygon(
+      6% 4%, 52% 0%, 95% 8%, 99% 52%,
+      90% 94%, 44% 99%, 4% 90%, 2% 45%
+    );
+    filter: brightness(0.9) contrast(1.08);
+    opacity: 1;
+  }
+  72% {
+    transform: scale(0.32) rotate(-13deg);
+    clip-path: polygon(
+      24% 12%, 60% 6%, 86% 24%, 92% 62%,
+      74% 88%, 35% 92%, 12% 70%, 10% 34%
+    );
+    filter: brightness(0.78) contrast(1.18);
+    opacity: 0.92;
+  }
+  100% {
+    transform: scale(0.08) rotate(-26deg);
+    clip-path: polygon(
+      38% 24%, 64% 18%, 78% 38%, 82% 64%,
+      62% 82%, 38% 84%, 22% 66%, 18% 40%
+    );
+    filter: brightness(0.68) contrast(1.24);
+    opacity: 0;
+  }
+}
+
+.abyss-paper-unfold {
+  animation: abyssPaperUnfold 1.22s cubic-bezier(0.22, 0.85, 0.25, 1) forwards;
+  will-change: transform, clip-path, filter;
+}
+
+.abyss-paper-crumple {
+  animation: abyssPaperCrumple 0.64s cubic-bezier(0.55, 0.05, 0.68, 0.19) forwards;
+  will-change: transform, clip-path, filter, opacity;
+}
+
+/* Fold-facet shading ridge overlay simulating creased paper planes opening */
+@keyframes abyssFacetsOpen {
+  0% {
+    opacity: 0.95;
+    background:
+      linear-gradient(125deg, rgba(11,11,13,0.45) 0%, rgba(255,255,255,0.42) 32%, rgba(11,11,13,0.38) 54%, rgba(255,255,255,0.28) 76%, rgba(11,11,13,0.4) 100%);
+  }
+  45% {
+    opacity: 0.62;
+    background:
+      linear-gradient(38deg, rgba(11,11,13,0.26) 0%, rgba(255,255,255,0.3) 28%, rgba(11,11,13,0.22) 52%, rgba(255,255,255,0.22) 78%, rgba(11,11,13,0.24) 100%);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes abyssFacetsClose {
+  0% {
+    opacity: 0;
+  }
+  55% {
+    opacity: 0.65;
+    background:
+      linear-gradient(142deg, rgba(11,11,13,0.32) 0%, rgba(255,255,255,0.25) 36%, rgba(11,11,13,0.34) 68%, rgba(255,255,255,0.18) 100%);
+  }
+  100% {
+    opacity: 0.95;
+    background:
+      linear-gradient(118deg, rgba(11,11,13,0.52) 0%, rgba(255,255,255,0.35) 38%, rgba(11,11,13,0.5) 100%);
+  }
+}
+
+.abyss-fold-facets-open {
+  animation: abyssFacetsOpen 1.22s ease-out forwards;
+}
+
+.abyss-fold-facets-close {
+  animation: abyssFacetsClose 0.64s ease-in forwards;
+}
+
+/* Text settles right after the paper finishes its main unfold */
+@keyframes abyssContentReveal {
+  0%, 62% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes abyssContentHide {
+  0% {
+    opacity: 1;
+  }
+  38%, 100% {
+    opacity: 0;
+  }
+}
+
+.abyss-intro-content-in {
+  animation: abyssContentReveal 1.22s ease-out forwards;
+}
+
+.abyss-intro-content-out {
+  animation: abyssContentHide 0.64s ease-in forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .abyss-title-float,
+  .abyss-ray-drift-a,
+  .abyss-ray-drift-b,
+  .abyss-paper-unfold,
+  .abyss-paper-crumple,
+  .abyss-fold-facets-open,
+  .abyss-fold-facets-close,
+  .abyss-intro-content-in,
+  .abyss-intro-content-out {
+    animation: none !important;
+    transform: none !important;
+    clip-path: none !important;
+    filter: none !important;
+  }
+}
+
+.y2k-checker-screen {
+  background-image:
+    linear-gradient(45deg, rgba(70, 128, 255, 0.06) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(70, 128, 255, 0.06) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(70, 128, 255, 0.06) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(70, 128, 255, 0.06) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* ================================================================
+   LOG ARCHIVE: Vertical Overlapping File Folders & 2-Page Nautical Note
+   ================================================================ */
+.archive-rack-bg {
+  background-color: #0B0B0D;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(70, 128, 255, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 86% 88%, rgba(79, 168, 154, 0.08) 0%, transparent 40%);
+}
+
+/* Subtle horizontal scrollbar for the vertical folder rack only */
+.folder-rack-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(70, 128, 255, 0.6) rgba(245, 245, 242, 0.08);
+}
+
+.folder-rack-scroll::-webkit-scrollbar {
+  height: 7px;
+}
+
+.folder-rack-scroll::-webkit-scrollbar-track {
+  background: rgba(245, 245, 242, 0.06);
+}
+
+.folder-rack-scroll::-webkit-scrollbar-thumb {
+  background: rgba(70, 128, 255, 0.65);
+}
+
+.folder-rack-scroll::-webkit-scrollbar-thumb:hover {
+  background: #4680FF;
+}
+
+/* Vertical file folder right-side index tab sculpted bevel (Ref 1) */
+.folder-index-tab {
+  border-radius: 0 9px 9px 0;
+  clip-path: polygon(0% 0%, 100% 7%, 100% 93%, 0% 100%);
+}
+
+/* Mobile horizontal folder bottom-right tab bevel */
+.folder-mobile-tab {
+  border-radius: 7px 7px 0 0;
+  clip-path: polygon(5% 0%, 95% 0%, 100% 100%, 0% 100%);
+}
+
+/* Tactile torn archival slip edge for collage cards inside notebook */
+.note-slip-edge {
+  clip-path: polygon(
+    0% 1.2%, 12% 0.2%, 28% 1%, 46% 0%, 64% 1.1%, 82% 0.3%, 100% 0.9%,
+    99.6% 32%, 100% 66%, 99.5% 99.2%,
+    84% 100%, 65% 99.1%, 44% 100%, 24% 99%, 6% 99.8%, 0% 99%,
+    0.4% 62%, 0% 30%
+  );
+}
+
+/* Folder pull-up transition on hover & keyboard focus */
+.folder-card-pull {
+  transition: transform 0.34s cubic-bezier(0.22, 0.85, 0.25, 1),
+    box-shadow 0.34s cubic-bezier(0.22, 0.85, 0.25, 1);
+}
+
+/* Extracted 2-page nautical note spread open animation (~0.8s) */
+@keyframes noteSpreadOpen {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1800px) translateY(34px) scale(0.84) rotateX(6deg);
+  }
+  42% {
+    opacity: 1;
+    transform: perspective(1800px) translateY(-4px) scale(0.96) rotateX(1.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1800px) translateY(0) scale(1) rotateX(0deg);
+  }
+}
+
+.note-spread-open {
+  animation: noteSpreadOpen 0.8s cubic-bezier(0.22, 0.85, 0.25, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.note-tape-strip {
+  background: rgba(114, 152, 214, 0.46);
+  box-shadow: 0 2px 5px rgba(11, 11, 13, 0.14);
+  clip-path: polygon(
+    2% 4%, 19% 0%, 46% 5%, 73% 1%, 97% 6%,
+    100% 34%, 96% 68%, 99% 96%, 72% 100%, 40% 94%,
+    15% 100%, 1% 91%, 4% 58%, 0% 24%
+  );
+}
+
+.note-paper-spine {
+  background: linear-gradient(
+    90deg,
+    rgba(11, 11, 13, 0) 0%,
+    rgba(11, 11, 13, 0.14) 44%,
+    rgba(11, 11, 13, 0.26) 50%,
+    rgba(11, 11, 13, 0.12) 56%,
+    rgba(11, 11, 13, 0) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-card-pull {
+    transition: none !important;
+  }
+
+  .note-spread-open {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
+
+/* ================================================================
+   CHARACTERS: Deep-Sea Artbook Pair Dossier (Symmetrical Spread)
+   ================================================================ */
+.char-stage-bg {
+  background-color: #0B0B0D;
+  background-image:
+    radial-gradient(ellipse 64% 62% at 50% 42%, rgba(70, 128, 255, 0.14) 0%, rgba(11, 11, 13, 0) 74%),
+    radial-gradient(circle at 12% 84%, rgba(79, 168, 154, 0.08) 0%, transparent 44%),
+    radial-gradient(circle at 88% 82%, rgba(70, 128, 255, 0.09) 0%, transparent 42%);
+}
+
+.char-arch-shape {
+  border-radius: 999px 999px 4px 4px;
+}
+
+.char-col-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(70, 128, 255, 0.45) rgba(245, 245, 242, 0.04);
+}
+
+.char-col-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.char-col-scroll::-webkit-scrollbar-track {
+  background: rgba(245, 245, 242, 0.03);
+}
+
+.char-col-scroll::-webkit-scrollbar-thumb {
+  background: rgba(70, 128, 255, 0.48);
+}
+
+.char-col-scroll::-webkit-scrollbar-thumb:hover {
+  background: #4680FF;
+}
+
+/* Subtle torn archival paper edge silhouette for bottom Pair Dossier */
+.char-torn-dossier {
+  clip-path: polygon(
+    0% 1.8%, 4% 0.4%, 11% 1.6%, 18% 0.2%, 27% 1.4%, 35% 0.3%,
+    44% 1.5%, 52% 0.1%, 61% 1.3%, 70% 0.4%, 79% 1.6%, 88% 0.3%,
+    95% 1.4%, 100% 0.5%,
+    99.8% 24%, 100% 52%, 99.6% 78%, 100% 98.4%,
+    94% 99.6%, 84% 98.7%, 72% 99.8%, 60% 98.8%, 48% 99.7%,
+    36% 98.6%, 24% 99.8%, 12% 98.8%, 4% 99.6%, 0% 98.5%,
+    0.3% 74%, 0% 48%, 0.4% 22%
+  );
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.52);
+}
+
+.char-figure-shadow {
+  filter: drop-shadow(0 18px 26px rgba(0, 0, 0, 0.62));
+}
+
+.char-faded-display {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  line-height: 0.84;
+  letter-spacing: -0.04em;
+  color: rgba(245, 245, 242, 0.055);
+}
+
+.char-input-dark {
+  background-color: #11151E;
+  border: 1px solid rgba(245, 245, 242, 0.18);
+  color: #F5F5F2;
+  color-scheme: dark;
+}
+
+.char-input-dark:focus {
+  border-color: #4680FF;
+  outline: none;
+}
+
+/* Soft curved separator arc on the left/right edges of central stage */
+.char-stage-side-line {
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(245, 245, 242, 0.18) 18%,
+    rgba(70, 128, 255, 0.36) 50%,
+    rgba(245, 245, 242, 0.18) 82%,
+    transparent 100%
+  );
+}
+
+/* ================================================================
+   HOME: Soft Lyrical Sky, Hanging Goldfish Bags & Halftone Fish
+   ================================================================ */
+.sky-home-frame {
+  background-color: #6EA7C0;
+  color: #2E4664;
+}
+
+.sky-home-stage {
+  background-color: #6EA7C0;
+  color: #2E4664;
+}
+
+/* Gentle airy floating motion for the hero TITLE button */
+@keyframes skyTitleFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-0.45deg);
+  }
+  35% {
+    transform: translate3d(0, -8px, 0) rotate(0.4deg);
+  }
+  70% {
+    transform: translate3d(0, -3px, 0) rotate(-0.25deg);
+  }
+}
+
+.sky-title-float {
+  animation: skyTitleFloat 6.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Hanging goldfish bags: very slow pendulum sway ±1.5deg over 7s pivoted at top string center */
+@keyframes skyBagsSway {
+  0%, 100% {
+    transform: rotate(-1.5deg);
+  }
+  50% {
+    transform: rotate(1.5deg);
+  }
+}
+
+.sky-bags-sway {
+  transform-origin: 50% 0%;
+  animation: skyBagsSway 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Curved, unhurried swimming paths for fish.png (distinct speeds & gentle pitch tilts) */
+@keyframes skyFishCurve1 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-2deg);
+  }
+  28% {
+    transform: translate3d(14px, -12px, 0) rotate(2deg);
+  }
+  62% {
+    transform: translate3d(22px, 8px, 0) rotate(-1deg);
+  }
+}
+
+@keyframes skyFishCurve2 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(1deg);
+  }
+  25% {
+    transform: translate3d(26px, -14px, 0) rotate(-4deg);
+  }
+  55% {
+    transform: translate3d(52px, 4px, 0) rotate(2.5deg);
+  }
+  80% {
+    transform: translate3d(24px, 14px, 0) rotate(3.5deg);
+  }
+}
+
+@keyframes skyFishCurve3 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.5deg);
+  }
+  30% {
+    transform: translate3d(-24px, -12px, 0) rotate(3deg);
+  }
+  62% {
+    transform: translate3d(-44px, 9px, 0) rotate(-2.5deg);
+  }
+  84% {
+    transform: translate3d(-18px, 12px, 0) rotate(-1deg);
+  }
+}
+
+@keyframes skyFishCurve4 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(1.5deg);
+  }
+  32% {
+    transform: translate3d(-20px, 10px, 0) rotate(-3deg);
+  }
+  68% {
+    transform: translate3d(-38px, -11px, 0) rotate(2deg);
+  }
+}
+
+@keyframes skyFishCurve5 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1deg);
+  }
+  33% {
+    transform: translate3d(22px, -15px, 0) rotate(-3.5deg);
+  }
+  66% {
+    transform: translate3d(42px, 7px, 0) rotate(2deg);
+  }
+}
+
+@keyframes skyFishCurve6 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0.5deg);
+  }
+  36% {
+    transform: translate3d(-22px, -9px, 0) rotate(3deg);
+  }
+  72% {
+    transform: translate3d(-34px, 12px, 0) rotate(-2deg);
+  }
+}
+
+.sky-fish-curve-1 {
+  animation: skyFishCurve1 24s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sky-fish-curve-2 {
+  animation: skyFishCurve2 19s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sky-fish-curve-3 {
+  animation: skyFishCurve3 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sky-fish-curve-4 {
+  animation: skyFishCurve4 29s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sky-fish-curve-5 {
+  animation: skyFishCurve5 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.sky-fish-curve-6 {
+  animation: skyFishCurve6 33s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Soft translucent water-droplet rounded pill button for MINI GAME */
+.sky-waterdrop-btn {
+  background:
+    radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.92) 0%, rgba(226, 241, 250, 0.62) 48%, rgba(169, 208, 229, 0.54) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 6px 16px rgba(46, 70, 100, 0.14),
+    0 1px 3px rgba(46, 70, 100, 0.1),
+    inset 0 2px 3px rgba(255, 255, 255, 0.9),
+    inset 0 -2px 5px rgba(96, 152, 186, 0.34);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.sky-waterdrop-btn:hover {
+  box-shadow:
+    0 8px 20px rgba(46, 70, 100, 0.18),
+    0 1px 4px rgba(46, 70, 100, 0.12),
+    inset 0 2px 4px rgba(255, 255, 255, 0.95),
+    inset 0 -2px 6px rgba(84, 142, 178, 0.4);
+}
+
+.sky-waterdrop-btn-active {
+  background:
+    radial-gradient(circle at 32% 22%, rgba(173, 212, 238, 0.92) 0%, rgba(78, 125, 166, 0.88) 54%, rgba(46, 70, 100, 0.9) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow:
+    0 6px 16px rgba(46, 70, 100, 0.26),
+    inset 0 2px 3px rgba(255, 255, 255, 0.48),
+    inset 0 -2px 5px rgba(24, 44, 68, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-title-float,
+  .sky-bags-sway,
+  .sky-fish-curve-1,
+  .sky-fish-curve-2,
+  .sky-fish-curve-3,
+  .sky-fish-curve-4,
+  .sky-fish-curve-5,
+  .sky-fish-curve-6 {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* ================================================================
+   HOME: Underwater Surface Scene (WebGL Shader + Floating Title)
+   ================================================================ */
+.underwater-deep-fallback {
+  background:
+    radial-gradient(ellipse 68% 54% at 38% 0%, rgba(74, 152, 224, 0.34) 0%, rgba(16, 56, 108, 0.12) 48%, transparent 74%),
+    linear-gradient(180deg, #0E345D 0%, #071E3E 46%, #020C1D 100%);
+}
+
+/* Independent non-harmonic water buoyancy periods: bob (5.3s) × tilt (7.9s) × sway (10.3s) */
+@keyframes underwaterTitleBob {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -11px, 0);
+  }
+}
+
+@keyframes underwaterTitleTilt {
+  0%, 100% {
+    transform: rotate(-1.6deg);
+  }
+  42% {
+    transform: rotate(1.4deg);
+  }
+  74% {
+    transform: rotate(-0.8deg);
+  }
+}
+
+@keyframes underwaterTitleSway {
+  0%, 100% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  36% {
+    transform: translate3d(6px, 0, 0);
+  }
+  70% {
+    transform: translate3d(-2px, 0, 0);
+  }
+}
+
+.underwater-title-bob {
+  animation: underwaterTitleBob 5.3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.underwater-title-tilt {
+  animation: underwaterTitleTilt 7.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.underwater-title-sway {
+  animation: underwaterTitleSway 10.3s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Shimmering inverted water reflection beneath TITLE */
+@keyframes underwaterReflectShimmer {
+  0%, 100% {
+    transform: scaleY(-0.56) skewX(-2.4deg) translateX(-1px);
+    opacity: 0.42;
+    filter: blur(1.4px);
+  }
+  33% {
+    transform: scaleY(-0.62) skewX(2.1deg) translateX(2px);
+    opacity: 0.34;
+    filter: blur(2.1px);
+  }
+  67% {
+    transform: scaleY(-0.52) skewX(-1.3deg) translateX(-2px);
+    opacity: 0.46;
+    filter: blur(1.1px);
+  }
+}
+
+.underwater-reflection {
+  max-height: 4.5rem;
+  transform-origin: center top;
+  transform: scaleY(-0.56);
+  opacity: 0.38;
+  filter: blur(1.6px);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.16) 62%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.16) 62%, transparent 100%);
+  animation: underwaterReflectShimmer 6.1s ease-in-out infinite;
+  will-change: transform, opacity, filter;
+}
+
+/* Soft expanding concentric oval water ripples */
+@keyframes underwaterRippleExpand {
+  0% {
+    transform: scale(0.45, 0.24);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.42;
+  }
+  100% {
+    transform: scale(1.9, 0.62);
+    opacity: 0;
+  }
+}
+
+.underwater-ripple {
+  position: absolute;
+  width: clamp(190px, 34vw, 420px);
+  height: clamp(72px, 12vw, 130px);
+  border-radius: 50%;
+  border: 1px solid rgba(196, 228, 255, 0.48);
+  box-shadow: 0 0 18px rgba(124, 194, 255, 0.14);
+  animation: underwaterRippleExpand 6.8s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.underwater-ripple-1 {
+  animation-delay: 0s;
+}
+
+.underwater-ripple-2 {
+  animation-delay: -2.26s;
+}
+
+.underwater-ripple-3 {
+  animation-delay: -4.53s;
+}
+
+/* Rising subtle air bubbles */
+@keyframes underwaterBubbleRise {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.78);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.75;
+  }
+  50% {
+    transform: translate3d(var(--drift-x, 12px), -54vh, 0) scale(0.95);
+  }
+  88% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(calc(var(--drift-x, 12px) * -0.5), -110vh, 0) scale(1.08);
+    opacity: 0;
+  }
+}
+
+.underwater-bubble {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, rgba(255, 255, 255, 0.75) 0%, rgba(168, 218, 255, 0.24) 48%, rgba(122, 186, 240, 0.06) 100%);
+  border: 0.5px solid rgba(214, 238, 255, 0.42);
+  animation-name: underwaterBubbleRise;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+/* Drifting pelagic dust / plankton motes */
+@keyframes underwaterMoteDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.14;
+  }
+  35% {
+    transform: translate3d(var(--drift-x, 14px), -18px, 0);
+    opacity: 0.42;
+  }
+  70% {
+    transform: translate3d(calc(var(--drift-x, 14px) * -0.7), 12px, 0);
+    opacity: 0.22;
+  }
+}
+
+.underwater-mote {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(224, 243, 255, 0.9) 0%, rgba(154, 210, 255, 0) 75%);
+  animation-name: underwaterMoteDrift;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+/* Translucent deep-ocean glass buttons & popover */
+.underwater-glass-btn {
+  background: rgba(8, 24, 52, 0.42);
+  border: 1px solid rgba(196, 226, 255, 0.28);
+  box-shadow:
+    0 6px 20px rgba(2, 10, 24, 0.34),
+    inset 0 1px 0 rgba(232, 245, 255, 0.18);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.underwater-glass-btn:hover {
+  background: rgba(14, 38, 76, 0.56);
+  border-color: rgba(214, 236, 255, 0.46);
+}
+
+.underwater-glass-btn-active {
+  background: rgba(42, 92, 162, 0.68);
+  border-color: rgba(214, 236, 255, 0.55);
+  box-shadow:
+    0 8px 24px rgba(2, 10, 24, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+.underwater-bg-popover {
+  background: rgba(6, 18, 40, 0.84);
+  border: 1px solid rgba(186, 218, 255, 0.26);
+  box-shadow:
+    0 18px 44px rgba(1, 8, 22, 0.58),
+    inset 0 1px 0 rgba(226, 242, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .underwater-title-bob,
+  .underwater-title-tilt,
+  .underwater-title-sway,
+  .underwater-reflection,
+  .underwater-ripple,
+  .underwater-bubble,
+  .underwater-mote {
+    animation: none !important;
+    filter: none !important;
+  }
+
+  .underwater-ripple-1 {
+    opacity: 0.28;
+    transform: scale(1.15, 0.42);
+  }
+
+  .underwater-ripple-2,
+  .underwater-ripple-3 {
+    display: none;
+  }
+
+  .underwater-reflection {
+    transform: scaleY(-0.56);
+    opacity: 0.34;
+    filter: blur(1.2px);
+  }
+}
+
+/* ================================================================
+   CHARACTERS: 3D Falling Pair Card Deck & Unified Cobalt Dossier
+   ================================================================ */
+.char-deck-perspective {
+  perspective: 1450px;
+  perspective-origin: 50% 48%;
+}
+
+.char-deck-card-3d {
+  transform-style: preserve-3d;
+}
+
+.char-deck-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.char-deck-face-back {
+  transform: rotateY(180deg);
+}
+
+/* Etched monochrome silhouettes strictly on the 3D card front face (detail view PNGs stay untouched) */
+.char-card-silhouette-blue {
+  filter: brightness(0) saturate(100%) invert(42%) sepia(93%) saturate(1950%) hue-rotate(208deg) brightness(98%) contrast(102%) drop-shadow(0 0 8px rgba(70, 128, 255, 0.45));
+  opacity: 0.9;
+}
+
+.char-card-silhouette-ice {
+  filter: brightness(0) saturate(100%) invert(88%) sepia(14%) saturate(650%) hue-rotate(186deg) brightness(102%) contrast(98%) drop-shadow(0 0 8px rgba(186, 218, 255, 0.36));
+  opacity: 0.92;
+}
+
+@keyframes charDetailReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.char-detail-enter {
+  animation: charDetailReveal 0.42s cubic-bezier(0.22, 0.85, 0.25, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .char-detail-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* ================================================================
+   HOME: Japanese Editorial Tactile Collage (Grid + Polaroids)
+   ================================================================ */
+.font-shippori {
+  font-family: "Shippori Mincho", "Noto Serif KR", Georgia, serif;
+}
+
+.font-cormorant {
+  font-family: "Cormorant Garamond", "Shippori Mincho", Georgia, serif;
+}
+
+.font-inter {
+  font-family: "Inter", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.font-barcode {
+  font-family: "Libre Barcode 39", monospace;
+}
+
+.editorial-home-stage {
+  background-color: #F4F6F9;
+  color: #0E1015;
+}
+
+/* Thin crisp blue-gray graph-paper grid lines */
+.editorial-graph-paper {
+  background-color: #F4F6F9;
+  background-image:
+    linear-gradient(to right, rgba(10, 66, 184, 0.11) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(10, 66, 184, 0.11) 1px, transparent 1px),
+    linear-gradient(to right, rgba(14, 16, 21, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(14, 16, 21, 0.035) 1px, transparent 1px);
+  background-size: 64px 64px, 64px 64px, 16px 16px, 16px 16px;
+}
+
+/* Expressive poster slant on the Shippori Mincho hero quote */
+.editorial-title-slant {
+  transform: skewX(-7deg);
+  transform-origin: left center;
+}
+
+/* Soft, refined tactile paper shadows for clean white polaroids */
+.editorial-polaroid-shadow {
+  box-shadow:
+    0 18px 40px -12px rgba(14, 16, 21, 0.22),
+    0 6px 14px -4px rgba(10, 66, 184, 0.08),
+    0 0 0 1px rgba(14, 16, 21, 0.08);
+}
+
+.editorial-polaroid-shadow-front {
+  box-shadow:
+    0 20px 38px -10px rgba(14, 16, 21, 0.26),
+    0 6px 14px -4px rgba(10, 66, 184, 0.1),
+    0 0 0 1px rgba(14, 16, 21, 0.1);
+}
+
+/* Rich cobalt editorial print grade on default sea polaroids */
+.editorial-night-blue-grade {
+  filter: saturate(1.16) contrast(1.06);
+}
+
+.editorial-ripple-duotone {
+  filter: grayscale(0.22) contrast(1.2) brightness(1.04) hue-rotate(-6deg);
+}
+
+/* Force near-white pixels on default halftone whale JPG to pure #FFFFFF so mix-blend-multiply is 100% transparent */
+.editorial-whale-multiply {
+  filter: brightness(1.06) contrast(1.12);
+}
+
+/* Transparent-PNG custom whale contour shadow (only applied when alpha channel exists) */
+.editorial-whale-alpha-shadow {
+  filter: drop-shadow(8px 14px 12px rgba(10, 66, 184, 0.24));
+}
+
+/* Invert black-on-white halftone moon JPG into bright moon on pure #000000 so mix-blend-screen erases the square completely */
+.editorial-moon-screen {
+  filter: grayscale(1) invert(1) contrast(1.55) brightness(0.96);
+}
+
+/* Force white background on black sparkle JPGs to pure #FFFFFF for multiply over light grid */
+.editorial-sparkle-multiply {
+  filter: grayscale(1) contrast(1.85) brightness(1.06);
+}
+
+/* Invert black sparkle JPGs to white on pure #000000 for screen over dark cobalt/black zone */
+.editorial-sparkle-screen {
+  filter: grayscale(1) invert(1) contrast(1.85) brightness(0.98);
+}
+
+/* Refined vintage halftone / cobalt-duotone empty placeholder card */
+.editorial-halftone-placeholder {
+  background-color: #0A42B8;
+  background-image:
+    radial-gradient(rgba(244, 246, 249, 0.26) 1.25px, transparent 1.25px),
+    linear-gradient(145deg, rgba(14, 16, 21, 0.45) 0%, rgba(10, 66, 184, 0.92) 55%, rgba(242, 209, 91, 0.18) 100%);
+  background-size: 7px 7px, 100% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editorial-title-slant {
+    transform: skewX(-5deg);
+  }
+}
+
+/* ================================================================
+   ANALOG PAIR ARCHIVE: Desk Folder Slider, Stamp Thump & Dossier
+   ================================================================ */
+.font-playfair {
+  font-family: "Playfair Display", "Cormorant Garamond", "Noto Serif KR", Georgia, serif;
+}
+
+.font-ibm-mono {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Subtle tactile paper & desk grain overlay (paired with SVG feTurbulence filter) */
+.pair-desk-vignette {
+  background-image:
+    radial-gradient(ellipse 76% 68% at 50% 48%, rgba(255, 244, 226, 0.07) 0%, rgba(0, 0, 0, 0.14) 58%, rgba(0, 0, 0, 0.48) 100%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.014) 0px,
+      rgba(255, 255, 255, 0.014) 1px,
+      transparent 1px,
+      transparent 18px
+    );
+}
+
+/* Multi-layered shadows simulating real physical paper stacked on a desk */
+.pair-folder-shadow {
+  box-shadow:
+    0 34px 66px -14px rgba(0, 0, 0, 0.62),
+    0 14px 28px -8px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.pair-paper-shadow {
+  box-shadow:
+    0 20px 38px -10px rgba(0, 0, 0, 0.36),
+    0 6px 14px -4px rgba(0, 0, 0, 0.24),
+    0 0 0 1px rgba(45, 36, 26, 0.08);
+}
+
+.pair-object-shadow {
+  box-shadow:
+    0 16px 30px -8px rgba(0, 0, 0, 0.44),
+    0 4px 10px -2px rgba(0, 0, 0, 0.26);
+}
+
+.pair-detail-sheet-shadow {
+  box-shadow:
+    0 36px 76px -16px rgba(0, 0, 0, 0.66),
+    0 12px 28px -6px rgba(0, 0, 0, 0.42);
+}
+
+/* Faint lined archival paper texture for receipts & memos */
+.pair-lined-paper {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 23px,
+    rgba(92, 78, 62, 0.13) 23px,
+    rgba(92, 78, 62, 0.13) 24px
+  );
+}
+
+/* Fine dot-matrix texture inside the manila folder surface */
+.pair-folder-surface-grain {
+  background-image:
+    radial-gradient(rgba(30, 20, 12, 0.06) 0.85px, transparent 0.85px),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.18) 0%, rgba(0, 0, 0, 0.04) 55%, rgba(0, 0, 0, 0.14) 100%);
+  background-size: 9px 9px, 100% 100%;
+}
+
+/* Stage 2: Red Ink Stamp Slam Animation */
+@keyframes pairStampImpact {
+  0% {
+    opacity: 0;
+    transform: translate(6%, -8%) scale(2.55) rotate(-22deg);
+    filter: blur(2.5px);
+  }
+  26% {
+    opacity: 0.96;
+    transform: translate(6%, -8%) scale(0.92) rotate(-10.5deg);
+    filter: blur(0px);
+  }
+  38% {
+    transform: translate(6.4%, -7.6%) scale(1.02) rotate(-12.5deg);
+  }
+  50% {
+    transform: translate(5.7%, -8.2%) scale(0.99) rotate(-11.3deg);
+  }
+  65%, 100% {
+    opacity: 0.92;
+    transform: translate(6%, -8%) scale(1) rotate(-11.8deg);
+    filter: blur(0px);
+  }
+}
+
+@keyframes pairDeskShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  22% { transform: translate3d(0, 0, 0); }
+  28% { transform: translate3d(-4px, 3px, 0) rotate(-0.35deg); }
+  36% { transform: translate3d(3px, -2px, 0) rotate(0.25deg); }
+  44% { transform: translate3d(-2px, 1px, 0) rotate(-0.1deg); }
+  52% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes pairFolderZoomOut {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.22) translate3d(0, -10px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes pairSheetEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.955) translateY(16px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes pairStampBackdropFade {
+  0% { opacity: 0; }
+  30%, 80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.pair-stamp-impact {
+  animation: pairStampImpact 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity, filter;
+}
+
+.pair-stamp-backdrop {
+  animation: pairStampBackdropFade 0.95s ease-out forwards;
+}
+
+.pair-stamp-ink-texture {
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.08);
+  mask-image: radial-gradient(circle at 22% 38%, rgba(0, 0, 0, 0.88) 0%, #000 32%, rgba(0, 0, 0, 0.74) 68%, #000 100%);
+  -webkit-mask-image: radial-gradient(circle at 22% 38%, rgba(0, 0, 0, 0.88) 0%, #000 32%, rgba(0, 0, 0, 0.74) 68%, #000 100%);
+}
+
+.pair-desk-shaking {
+  animation: pairDeskShake 0.42s ease-out;
+}
+
+.pair-folder-zoom-exit {
+  animation: pairFolderZoomOut 0.46s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.pair-sheet-enter {
+  animation: pairSheetEnter 0.46s cubic-bezier(0.22, 0.85, 0.25, 1) both;
+}
+
+@keyframes pairSlideFromRight {
+  0% {
+    opacity: 0;
+    transform: translate3d(38px, 6px, 0) rotate(1.1deg) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes pairSlideFromLeft {
+  0% {
+    opacity: 0;
+    transform: translate3d(-38px, 6px, 0) rotate(-1.1deg) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+.pair-slide-next {
+  animation: pairSlideFromRight 0.44s cubic-bezier(0.22, 0.85, 0.25, 1) both;
+}
+
+.pair-slide-prev {
+  animation: pairSlideFromLeft 0.44s cubic-bezier(0.22, 0.85, 0.25, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pair-stamp-impact,
+  .pair-stamp-backdrop,
+  .pair-desk-shaking,
+  .pair-folder-zoom-exit,
+  .pair-sheet-enter,
+  .pair-slide-next,
+  .pair-slide-prev {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+    filter: none !important;
+  }
+}
+
+/* ================================================================
+   CAT LOADER: Running Blueprint-Blue Cat (4-frame sequence)
+   ================================================================ */
+@keyframes catTrackDrift {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -44;
+  }
+}
+
+@keyframes catLoaderFadeOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes catLoaderFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.cat-track-scroll {
+  animation: catTrackDrift 0.9s linear infinite;
+}
+
+.cat-loader-enter {
+  animation: catLoaderFadeIn 0.22s ease-out both;
+}
+
+.cat-loader-exit {
+  animation: catLoaderFadeOut 0.42s ease-out forwards;
+}
+
+/* ================================================================
+   BIANCO TITLE HOVER: Subtle Ink Tremor & Hand-Drawn Underline
+   ================================================================ */
+@keyframes biancoInkHoverTremble {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(-0.6px, 0.5px, 0) rotate(-0.22deg);
+  }
+  50% {
+    transform: translate3d(0.7px, -0.4px, 0) rotate(0.2deg);
+  }
+  75% {
+    transform: translate3d(-0.4px, -0.5px, 0) rotate(-0.14deg);
+  }
+}
+
+.bianco-trigger:hover .bianco-ink-word,
+.bianco-trigger:focus-visible .bianco-ink-word {
+  animation: biancoInkHoverTremble 0.38s steps(3, end) infinite;
+}
+
+.bianco-sketch-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.48s cubic-bezier(0.22, 0.85, 0.25, 1), opacity 0.25s ease;
+  opacity: 0.2;
+}
+
+.bianco-trigger:hover .bianco-sketch-line,
+.bianco-trigger:focus-visible .bianco-sketch-line {
+  stroke-dashoffset: 0;
+  opacity: 0.95;
+}
+
+/* ================================================================
+   LETTER INTRO MODAL: Sliding Open Envelope & Cream Letter Card
+   ================================================================ */
+@keyframes letterBackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes letterBackdropOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes envelopeSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -112vh, 0) rotate(-6.5deg) scale(0.94);
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0, 14px, 0) rotate(-1.1deg) scale(1.008);
+  }
+  82% {
+    transform: translate3d(0, -5px, 0) rotate(-2.2deg) scale(0.998);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(-1.8deg) scale(1);
+  }
+}
+
+@keyframes envelopeSlideOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(-1.8deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -115vh, 0) rotate(5deg) scale(0.93);
+  }
+}
+
+@keyframes letterCardEmerge {
+  0% {
+    transform: translate3d(0, 56px, 0) rotate(0.8deg);
+  }
+  65% {
+    transform: translate3d(0, -8px, 0) rotate(0.3deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0.5deg);
+  }
+}
+
+.letter-backdrop-in {
+  animation: letterBackdropIn 0.34s ease-out both;
+}
+
+.letter-backdrop-out {
+  animation: letterBackdropOut 0.32s ease-in forwards;
+}
+
+.envelope-slide-in {
+  animation: envelopeSlideIn 0.78s cubic-bezier(0.22, 1.05, 0.34, 1) both;
+  will-change: transform, opacity;
+}
+
+.envelope-slide-out {
+  animation: envelopeSlideOut 0.42s cubic-bezier(0.52, 0, 0.72, 0.2) forwards;
+  will-change: transform, opacity;
+}
+
+.letter-card-emerge {
+  animation: letterCardEmerge 0.88s 0.08s cubic-bezier(0.2, 0.92, 0.3, 1) both;
+}
+
+/* Authentic perforated serrated white postage stamp frame */
+.vintage-stamp-edge {
+  padding: 6px;
+  background-color: #FCFBF7;
+  background-image:
+    radial-gradient(circle, rgba(15, 23, 42, 0.22) 1.6px, transparent 1.9px);
+  background-size: 9px 9px;
+  background-position: -4.5px -4.5px;
+  border: 1px solid rgba(252, 251, 247, 0.92);
+  box-shadow:
+    0 10px 22px -6px rgba(15, 23, 42, 0.36),
+    0 2px 6px rgba(15, 23, 42, 0.16);
+}
+
+/* Subtle paper pocket shade inside the open pastel-blue envelope */
+.envelope-paper-texture {
+  background-color: #CFDEE4;
+  background-image:
+    radial-gradient(rgba(30, 58, 138, 0.055) 0.8px, transparent 0.8px),
+    linear-gradient(148deg, rgba(255, 255, 255, 0.34) 0%, rgba(207, 222, 228, 0) 48%, rgba(30, 58, 138, 0.08) 100%);
+  background-size: 7px 7px, 100% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cat-track-scroll,
+  .cat-loader-enter,
+  .cat-loader-exit,
+  .bianco-trigger:hover .bianco-ink-word,
+  .bianco-trigger:focus-visible .bianco-ink-word,
+  .letter-backdrop-in,
+  .letter-backdrop-out,
+  .envelope-slide-in,
+  .envelope-slide-out,
+  .letter-card-emerge {
+    animation: none !important;
+  }
+
+  .bianco-sketch-line {
+    transition: none !important;
+  }
+}
+
+/* ================================================================
+   LOG ARCHIVE: Semi-3D (2.5D) RIDI-Style E-Book Bookshelf
+   ================================================================ */
+.ridi-book-stage {
+  perspective: 960px;
+  perspective-origin: 40% 50%;
+}
+
+.ridi-book-cover {
+  position: relative;
+  transform-origin: 18% 50%;
+  transform: translate3d(0, 0, 0) rotateY(0deg) scale(1);
+  border-radius: 2px 5px 5px 2px;
+  transition:
+    transform 0.36s cubic-bezier(0.22, 0.85, 0.25, 1),
+    box-shadow 0.36s cubic-bezier(0.22, 0.85, 0.25, 1);
+  will-change: transform, box-shadow;
+  /* Layered ivory paper page thickness on right edge + soft contact shadow */
+  box-shadow:
+    2px 0 0 0 #E9E5DA,
+    3px 0 0 0 rgba(20, 22, 28, 0.26),
+    4.5px 0 0 0 #DFDBD0,
+    5.5px 1px 0 0 rgba(0, 0, 0, 0.34),
+    10px 14px 26px -6px rgba(0, 0, 0, 0.54),
+    0 2px 6px rgba(0, 0, 0, 0.32);
+}
+
+.ridi-book-trigger:hover .ridi-book-cover,
+.ridi-book-trigger:focus-visible .ridi-book-cover,
+.ridi-book-cover[data-hovered="true"] {
+  transform: translate3d(0, -9px, 0) rotateY(-7deg) scale(1.022);
+  box-shadow:
+    2.5px 0 0 0 #EFECE2,
+    4px 0 0 0 rgba(20, 22, 28, 0.24),
+    6px 0 0 0 #E2DDD0,
+    7.5px 2px 0 0 rgba(0, 0, 0, 0.3),
+    16px 26px 38px -6px rgba(0, 0, 0, 0.68),
+    0 6px 14px rgba(0, 0, 0, 0.36);
+}
+
+/* Soft bound left spine shadow + crisp 1px hinge crease highlight */
+.ridi-book-spine {
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.36) 0%,
+    rgba(0, 0, 0, 0.14) 3.2%,
+    rgba(255, 255, 255, 0.22) 5.2%,
+    rgba(0, 0, 0, 0.12) 6.6%,
+    rgba(255, 255, 255, 0.05) 8.4%,
+    rgba(0, 0, 0, 0) 14%
+  );
+}
+
+/* Subtle matte-to-semi-gloss diagonal sheen across cover surface */
+.ridi-book-gloss {
+  background: linear-gradient(
+    118deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.05) 26%,
+    rgba(255, 255, 255, 0) 46%,
+    rgba(0, 0, 0, 0.08) 100%
+  );
+}
+
+/* Soft oval shelf shadow directly beneath each e-book cover */
+.ridi-book-shadow {
+  background: radial-gradient(
+    ellipse 54% 48% at 50% 50%,
+    rgba(0, 0, 0, 0.66) 0%,
+    rgba(0, 0, 0, 0.24) 48%,
+    rgba(0, 0, 0, 0) 76%
+  );
+  transition: transform 0.36s cubic-bezier(0.22, 0.85, 0.25, 1), opacity 0.36s ease;
+}
+
+.ridi-book-trigger:hover .ridi-book-shadow,
+.ridi-book-trigger:focus-visible .ridi-book-shadow {
+  transform: scaleX(1.12) scaleY(1.18) translateY(2px);
+  opacity: 0.78;
+}
+
+/* Minimalist matte shelf ledge resting beneath the books */
+.ridi-shelf-ledge {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(196, 208, 224, 0.06) 14%,
+    rgba(20, 24, 34, 0.76) 18%,
+    rgba(9, 11, 16, 0.94) 100%
+  );
+  border-top: 1px solid rgba(245, 245, 242, 0.14);
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ridi-book-cover,
+  .ridi-book-shadow {
+    transition: none !important;
+  }
+
+  .ridi-book-trigger:hover .ridi-book-cover,
+  .ridi-book-trigger:focus-visible .ridi-book-cover,
+  .ridi-book-cover[data-hovered="true"] {
+    transform: translate3d(0, -4px, 0) !important;
+  }
+}

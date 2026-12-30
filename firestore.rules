@@ -1,0 +1,292 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===== Hardened Global Helpers =====
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Sole verified admin account (email spoofing blocked by email_verified == true)
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'jennyjelly607@gmail.com';
+    }
+
+    function isTimestampValid(data) {
+      return data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isOptionalBoundedString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBoundedList(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is list && data[field].size() <= maxLen);
+    }
+
+    // ===== Entity Validation Blueprints =====
+    function isValidSiteMeta(data) {
+      return data.keys().hasAll(['siteTitle', 'updatedAt'])
+        && data.keys().hasOnly(['siteTitle', 'activeView', 'activeSeriesIndex', 'logSortMode', 'wallpaperScrim', 'wallpaper', 'ddays', 'updatedAt'])
+        && data.siteTitle is string && data.siteTitle.size() <= 120
+        && isOptionalBoundedString(data, 'activeView', 32)
+        && isOptionalBoundedString(data, 'logSortMode', 32)
+        && (!( 'activeSeriesIndex' in data) || data.activeSeriesIndex is number)
+        && (!( 'wallpaperScrim' in data) || data.wallpaperScrim is number)
+        && (!( 'wallpaper' in data) || data.wallpaper == null || data.wallpaper is map)
+        && isOptionalBoundedList(data, 'ddays', 100)
+        && isTimestampValid(data);
+    }
+
+    function isValidLetterIntro(data) {
+      return data.keys().hasAll(['nickname', 'updatedAt'])
+        && data.keys().hasOnly(['envelopeTag', 'envelopeQuote', 'ribbonText', 'headerLine', 'dateLine', 'nickname', 'bio', 'contactLabel', 'contactUrl', 'keywords', 'stampImage', 'updatedAt'])
+        && data.nickname is string && data.nickname.size() <= 120
+        && isOptionalBoundedString(data, 'envelopeTag', 200)
+        && isOptionalBoundedString(data, 'envelopeQuote', 200)
+        && isOptionalBoundedString(data, 'ribbonText', 100)
+        && isOptionalBoundedString(data, 'headerLine', 200)
+        && isOptionalBoundedString(data, 'dateLine', 100)
+        && isOptionalBoundedString(data, 'bio', 5000)
+        && isOptionalBoundedString(data, 'contactLabel', 200)
+        && isOptionalBoundedString(data, 'contactUrl', 500)
+        && isOptionalBoundedString(data, 'keywords', 500)
+        && isOptionalBoundedString(data, 'stampImage', 500)
+        && isTimestampValid(data);
+    }
+
+    function isValidMigrationStatus(data) {
+      return data.keys().hasAll(['adminEmail', 'updatedAt'])
+        && data.keys().hasOnly(['adminEmail', 'counts', 'updatedAt'])
+        && data.adminEmail is string && data.adminEmail.size() <= 200
+        && (!( 'counts' in data) || data.counts is map)
+        && isTimestampValid(data);
+    }
+
+    function isValidBlueprintPair(data, pairId) {
+      return data.keys().hasAll(['id', 'order', 'title', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'order', 'code', 'edition', 'title', 'subtitle', 'dateLabel', 'inkColor', 'stampColor', 'stampText', 'objects', 'characterA', 'characterB', 'updatedAt'])
+        && data.id == pairId
+        && isValidId(data.id)
+        && data.order is number
+        && data.title is string && data.title.size() <= 200
+        && isOptionalBoundedString(data, 'code', 100)
+        && isOptionalBoundedString(data, 'edition', 200)
+        && isOptionalBoundedString(data, 'subtitle', 300)
+        && isOptionalBoundedString(data, 'dateLabel', 100)
+        && isOptionalBoundedString(data, 'inkColor', 32)
+        && isOptionalBoundedString(data, 'stampColor', 32)
+        && isOptionalBoundedString(data, 'stampText', 120)
+        && isOptionalBoundedList(data, 'objects', 100)
+        && (!( 'characterA' in data) || data.characterA is map)
+        && (!( 'characterB' in data) || data.characterB is map)
+        && isTimestampValid(data);
+    }
+
+    function isValidPairArchiveItem(data, pairId) {
+      return data.keys().hasAll(['id', 'order', 'title', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'order', 'code', 'yearLabel', 'title', 'subtitle', 'stampText', 'dateLabel', 'archiveNote', 'theme', 'objects', 'characterA', 'characterB', 'updatedAt'])
+        && data.id == pairId
+        && isValidId(data.id)
+        && data.order is number
+        && data.title is string && data.title.size() <= 200
+        && isOptionalBoundedString(data, 'code', 100)
+        && isOptionalBoundedString(data, 'yearLabel', 100)
+        && isOptionalBoundedString(data, 'subtitle', 300)
+        && isOptionalBoundedString(data, 'stampText', 120)
+        && isOptionalBoundedString(data, 'dateLabel', 100)
+        && isOptionalBoundedString(data, 'archiveNote', 5000)
+        && (!( 'theme' in data) || data.theme is map)
+        && (!( 'objects' in data) || data.objects is map)
+        && (!( 'characterA' in data) || data.characterA is map)
+        && (!( 'characterB' in data) || data.characterB is map)
+        && isTimestampValid(data);
+    }
+
+    function isValidSeries(data, seriesId) {
+      return data.keys().hasAll(['id', 'order', 'title', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'order', 'code', 'title', 'subtitle', 'author', 'year', 'spineColor', 'spineInk', 'accentColor', 'characters', 'pairings', 'tags', 'synopsis', 'cover', 'updatedAt'])
+        && data.id == seriesId
+        && isValidId(data.id)
+        && data.order is number
+        && data.title is string && data.title.size() <= 300
+        && isOptionalBoundedString(data, 'code', 100)
+        && isOptionalBoundedString(data, 'subtitle', 400)
+        && isOptionalBoundedString(data, 'author', 200)
+        && isOptionalBoundedString(data, 'year', 40)
+        && isOptionalBoundedString(data, 'spineColor', 32)
+        && isOptionalBoundedString(data, 'spineInk', 32)
+        && isOptionalBoundedString(data, 'accentColor', 32)
+        && isOptionalBoundedList(data, 'characters', 100)
+        && isOptionalBoundedList(data, 'pairings', 100)
+        && isOptionalBoundedList(data, 'tags', 100)
+        && isOptionalBoundedString(data, 'synopsis', 10000)
+        && (!( 'cover' in data) || data.cover == null || data.cover is map)
+        && isTimestampValid(data);
+    }
+
+    function isValidSeriesLog(data, seriesId, logId) {
+      return data.keys().hasAll(['id', 'seriesId', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'seriesId', 'order', 'volume', 'title', 'subtitle', 'author', 'createdAt', 'date', 'chapterCode', 'summary', 'tags', 'images', 'memories', 'userNote', 'cover', 'wordCount', 'isTurnBased', 'turnCount', 'contentChunkCount', 'htmlChunkCount', 'content', 'html', 'updatedAt'])
+        && data.id == logId
+        && data.seriesId == seriesId
+        && isValidId(data.id)
+        && isValidId(data.seriesId)
+        && data.order is number
+        && (!( 'volume' in data) || data.volume is number)
+        && isOptionalBoundedString(data, 'title', 400)
+        && isOptionalBoundedString(data, 'subtitle', 500)
+        && isOptionalBoundedString(data, 'author', 200)
+        && isOptionalBoundedString(data, 'createdAt', 100)
+        && isOptionalBoundedString(data, 'date', 40)
+        && isOptionalBoundedString(data, 'chapterCode', 100)
+        && isOptionalBoundedString(data, 'summary', 2000)
+        && isOptionalBoundedList(data, 'tags', 200)
+        && isOptionalBoundedList(data, 'images', 200)
+        && isOptionalBoundedList(data, 'memories', 300)
+        && isOptionalBoundedString(data, 'userNote', 30000)
+        && (!( 'cover' in data) || data.cover == null || data.cover is map)
+        && (!( 'wordCount' in data) || data.wordCount is number)
+        && (!( 'isTurnBased' in data) || data.isTurnBased is bool)
+        && (!( 'turnCount' in data) || data.turnCount is number)
+        && (!( 'contentChunkCount' in data) || data.contentChunkCount is number)
+        && (!( 'htmlChunkCount' in data) || data.htmlChunkCount is number)
+        && isOptionalBoundedString(data, 'content', 400000)
+        && isOptionalBoundedString(data, 'html', 400000)
+        && isTimestampValid(data);
+    }
+
+    function isValidLogTurn(data) {
+      return data.keys().hasAll(['index', 'turn', 'updatedAt'])
+        && data.keys().hasOnly(['index', 'turn', 'updatedAt'])
+        && data.index is number && data.index >= 0
+        && data.turn is map
+        && isTimestampValid(data);
+    }
+
+    function isValidTextChunk(data) {
+      return data.keys().hasAll(['index', 'data', 'updatedAt'])
+        && data.keys().hasOnly(['index', 'data', 'updatedAt'])
+        && data.index is number && data.index >= 0
+        && data.data is string && data.data.size() <= 450000
+        && isTimestampValid(data);
+    }
+
+    function isValidMediaMeta(data, mediaId) {
+      return data.keys().hasAll(['id', 'mimeType', 'chunkCount', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'mimeType', 'name', 'size', 'chunkCount', 'updatedAt'])
+        && data.id == mediaId
+        && isValidId(data.id)
+        && data.mimeType is string && data.mimeType.size() <= 100
+        && isOptionalBoundedString(data, 'name', 300)
+        && (!( 'size' in data) || data.size is number)
+        && data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 120
+        && isTimestampValid(data);
+    }
+
+    function isValidMediaChunk(data) {
+      return data.keys().hasAll(['index', 'data', 'updatedAt'])
+        && data.keys().hasOnly(['index', 'data', 'updatedAt'])
+        && data.index is number && data.index >= 0 && data.index < 120
+        && data.data is string && data.data.size() <= 500000
+        && isTimestampValid(data);
+    }
+
+    // ===== Public Site Config (PII isolated to admin-only migrationStatus) =====
+    match /site/{docId} {
+      allow get: if isValidId(docId) && (docId == 'meta' || docId == 'letterIntro' || (docId == 'migrationStatus' && isAdmin()));
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(docId) && (
+        (docId == 'meta' && isValidSiteMeta(incoming())) ||
+        (docId == 'letterIntro' && isValidLetterIntro(incoming())) ||
+        (docId == 'migrationStatus' && isValidMigrationStatus(incoming()))
+      );
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // ===== MAIN Blueprint Cluster Slides =====
+    match /blueprintPairs/{pairId} {
+      allow get: if isValidId(pairId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(pairId) && isValidBlueprintPair(incoming(), pairId);
+      allow delete: if isAdmin() && isValidId(pairId);
+    }
+
+    // ===== PAIR ARCHIVE Dossiers =====
+    match /pairArchive/{pairId} {
+      allow get: if isValidId(pairId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(pairId) && isValidPairArchiveItem(incoming(), pairId);
+      allow delete: if isAdmin() && isValidId(pairId);
+    }
+
+    // ===== LOG ARCHIVE Volumes & Logs =====
+    match /series/{seriesId} {
+      allow get: if isValidId(seriesId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(seriesId) && isValidSeries(incoming(), seriesId);
+      allow delete: if isAdmin() && isValidId(seriesId);
+
+      match /logs/{logId} {
+        allow get: if isValidId(seriesId) && isValidId(logId);
+        allow list: if isValidId(seriesId);
+        allow create, update: if isAdmin() && isValidId(seriesId) && isValidId(logId) && isValidSeriesLog(incoming(), seriesId, logId);
+        allow delete: if isAdmin() && isValidId(seriesId) && isValidId(logId);
+
+        match /turns/{turnIdx} {
+          allow get: if isValidId(seriesId) && isValidId(logId) && isValidId(turnIdx);
+          allow list: if isValidId(seriesId) && isValidId(logId);
+          allow create, update: if isAdmin() && isValidId(seriesId) && isValidId(logId) && isValidId(turnIdx) && isValidLogTurn(incoming());
+          allow delete: if isAdmin() && isValidId(seriesId) && isValidId(logId) && isValidId(turnIdx);
+        }
+
+        match /contentChunks/{chunkIdx} {
+          allow get: if isValidId(seriesId) && isValidId(logId) && isValidId(chunkIdx);
+          allow list: if isValidId(seriesId) && isValidId(logId);
+          allow create, update: if isAdmin() && isValidId(seriesId) && isValidId(logId) && isValidId(chunkIdx) && isValidTextChunk(incoming());
+          allow delete: if isAdmin() && isValidId(seriesId) && isValidId(logId) && isValidId(chunkIdx);
+        }
+
+        match /htmlChunks/{chunkIdx} {
+          allow get: if isValidId(seriesId) && isValidId(logId) && isValidId(chunkIdx);
+          allow list: if isValidId(seriesId) && isValidId(logId);
+          allow create, update: if isAdmin() && isValidId(seriesId) && isValidId(logId) && isValidId(chunkIdx) && isValidTextChunk(incoming());
+          allow delete: if isAdmin() && isValidId(seriesId) && isValidId(logId) && isValidId(chunkIdx);
+        }
+      }
+    }
+
+    // ===== Chunked Public Image Storage (/media/{mediaId}/chunks/{chunkIdx}) =====
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(mediaId) && isValidMediaMeta(incoming(), mediaId);
+      allow delete: if isAdmin() && isValidId(mediaId);
+
+      match /chunks/{chunkIdx} {
+        allow get: if isValidId(mediaId) && isValidId(chunkIdx);
+        allow list: if isValidId(mediaId);
+        allow create, update: if isAdmin() && isValidId(mediaId) && isValidId(chunkIdx) && isValidMediaChunk(incoming());
+        allow delete: if isAdmin() && isValidId(mediaId) && isValidId(chunkIdx);
+      }
+    }
+  }
+}

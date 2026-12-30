@@ -1,0 +1,6 @@
+{
+  "name": "FOLIO Archive — Editorial 3D Webnovel Log & Fandom Hub",
+  "description": "Personal fandom archive and webnovel log backup hub with a 3D editorial bookshelf, IndexedDB image pipeline, safe HTML multi-log editor, character pairing directory, and full JSON backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

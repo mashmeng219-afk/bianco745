@@ -1,0 +1,248 @@
+{
+  "entities": {
+    "SiteMeta": {
+      "title": "SiteMeta",
+      "description": "Public site header, navigation defaults, sort preferences, and wallpaper metadata.",
+      "type": "object",
+      "properties": {
+        "siteTitle": { "type": "string", "maxLength": 120 },
+        "activeView": { "type": "string", "enum": ["home", "profiles", "shelf"] },
+        "activeSeriesIndex": { "type": "number" },
+        "logSortMode": { "type": "string", "enum": ["volume-date", "newest", "oldest", "title"] },
+        "wallpaperScrim": { "type": "number" },
+        "wallpaper": { "type": "object" },
+        "ddays": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["siteTitle", "updatedAt"]
+    },
+    "LetterIntro": {
+      "title": "LetterIntro",
+      "description": "Public Bianco envelope self-introduction modal content.",
+      "type": "object",
+      "properties": {
+        "envelopeTag": { "type": "string", "maxLength": 200 },
+        "envelopeQuote": { "type": "string", "maxLength": 200 },
+        "ribbonText": { "type": "string", "maxLength": 100 },
+        "headerLine": { "type": "string", "maxLength": 200 },
+        "dateLine": { "type": "string", "maxLength": 100 },
+        "nickname": { "type": "string", "maxLength": 120 },
+        "bio": { "type": "string", "maxLength": 5000 },
+        "contactLabel": { "type": "string", "maxLength": 200 },
+        "contactUrl": { "type": "string", "maxLength": 500 },
+        "keywords": { "type": "string", "maxLength": 500 },
+        "stampImage": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nickname", "updatedAt"]
+    },
+    "MigrationStatus": {
+      "title": "MigrationStatus",
+      "description": "Admin-only record of the last local-to-Firestore data migration.",
+      "type": "object",
+      "properties": {
+        "adminEmail": { "type": "string", "maxLength": 200 },
+        "counts": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminEmail", "updatedAt"]
+    },
+    "BlueprintPair": {
+      "title": "BlueprintPair",
+      "description": "MAIN screen blueprint line-art cluster slide.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "order": { "type": "number" },
+        "code": { "type": "string", "maxLength": 100 },
+        "edition": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "dateLabel": { "type": "string", "maxLength": 100 },
+        "inkColor": { "type": "string", "maxLength": 32 },
+        "stampColor": { "type": "string", "maxLength": 32 },
+        "stampText": { "type": "string", "maxLength": 120 },
+        "objects": { "type": "array" },
+        "characterA": { "type": "object" },
+        "characterB": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "order", "title", "updatedAt"]
+    },
+    "PairArchiveItem": {
+      "title": "PairArchiveItem",
+      "description": "PAIR ARCHIVE analog file-folder dossier item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "order": { "type": "number" },
+        "code": { "type": "string", "maxLength": 100 },
+        "yearLabel": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "stampText": { "type": "string", "maxLength": 120 },
+        "dateLabel": { "type": "string", "maxLength": 100 },
+        "archiveNote": { "type": "string", "maxLength": 5000 },
+        "theme": { "type": "object" },
+        "objects": { "type": "object" },
+        "characterA": { "type": "object" },
+        "characterB": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "order", "title", "updatedAt"]
+    },
+    "SeriesDoc": {
+      "title": "SeriesDoc",
+      "description": "LOG ARCHIVE book volume metadata (logs stored in subcollection).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "order": { "type": "number" },
+        "code": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 300 },
+        "subtitle": { "type": "string", "maxLength": 400 },
+        "author": { "type": "string", "maxLength": 200 },
+        "year": { "type": "string", "maxLength": 40 },
+        "spineColor": { "type": "string", "maxLength": 32 },
+        "spineInk": { "type": "string", "maxLength": 32 },
+        "accentColor": { "type": "string", "maxLength": 32 },
+        "characters": { "type": "array" },
+        "pairings": { "type": "array" },
+        "tags": { "type": "array" },
+        "synopsis": { "type": "string", "maxLength": 10000 },
+        "cover": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "order", "title", "updatedAt"]
+    },
+    "SeriesLogDoc": {
+      "title": "SeriesLogDoc",
+      "description": "Individual log metadata and body/turn pointers inside a series.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seriesId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "order": { "type": "number" },
+        "volume": { "type": "number" },
+        "title": { "type": "string", "maxLength": 400 },
+        "subtitle": { "type": "string", "maxLength": 500 },
+        "author": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 40 },
+        "chapterCode": { "type": "string", "maxLength": 100 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "tags": { "type": "array" },
+        "images": { "type": "array" },
+        "memories": { "type": "array" },
+        "userNote": { "type": "string", "maxLength": 30000 },
+        "cover": { "type": "object" },
+        "wordCount": { "type": "number" },
+        "isTurnBased": { "type": "boolean" },
+        "turnCount": { "type": "number" },
+        "contentChunkCount": { "type": "number" },
+        "htmlChunkCount": { "type": "number" },
+        "content": { "type": "string", "maxLength": 400000 },
+        "html": { "type": "string", "maxLength": 400000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "seriesId", "order", "updatedAt"]
+    },
+    "LogTurnDoc": {
+      "title": "LogTurnDoc",
+      "description": "Single native-map turn entry belonging to a turn-based log.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "turn": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "turn", "updatedAt"]
+    },
+    "TextChunkDoc": {
+      "title": "TextChunkDoc",
+      "description": "String chunk (<= 400KB) for long HTML/Markdown logs.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "data": { "type": "string", "maxLength": 450000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "data", "updatedAt"]
+    },
+    "MediaMeta": {
+      "title": "MediaMeta",
+      "description": "Chunked image asset metadata (actual base64 slices stored in chunks subcollection).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "name": { "type": "string", "maxLength": 300 },
+        "size": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "mimeType", "chunkCount", "updatedAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Single chunk (<= 450KB) of an uploaded image data URL.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "data": { "type": "string", "maxLength": 500000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "data", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/site/meta": {
+      "schema": { "$ref": "#/entities/SiteMeta" },
+      "description": "Public site metadata document."
+    },
+    "/site/letterIntro": {
+      "schema": { "$ref": "#/entities/LetterIntro" },
+      "description": "Public Bianco letter introduction modal document."
+    },
+    "/site/migrationStatus": {
+      "schema": { "$ref": "#/entities/MigrationStatus" },
+      "description": "Admin-only migration status record (contains adminEmail)."
+    },
+    "/blueprintPairs/{pairId}": {
+      "schema": { "$ref": "#/entities/BlueprintPair" },
+      "description": "Public MAIN blueprint cluster slides."
+    },
+    "/pairArchive/{pairId}": {
+      "schema": { "$ref": "#/entities/PairArchiveItem" },
+      "description": "Public PAIR ARCHIVE dossiers."
+    },
+    "/series/{seriesId}": {
+      "schema": { "$ref": "#/entities/SeriesDoc" },
+      "description": "Public LOG ARCHIVE volumes."
+    },
+    "/series/{seriesId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/SeriesLogDoc" },
+      "description": "Public logs belonging to a volume."
+    },
+    "/series/{seriesId}/logs/{logId}/turns/{turnIdx}": {
+      "schema": { "$ref": "#/entities/LogTurnDoc" },
+      "description": "Individual turn documents for turn-based logs."
+    },
+    "/series/{seriesId}/logs/{logId}/contentChunks/{chunkIdx}": {
+      "schema": { "$ref": "#/entities/TextChunkDoc" },
+      "description": "Chunked content text for very large logs."
+    },
+    "/series/{seriesId}/logs/{logId}/htmlChunks/{chunkIdx}": {
+      "schema": { "$ref": "#/entities/TextChunkDoc" },
+      "description": "Chunked HTML text for very large logs."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaMeta" },
+      "description": "Public chunked image metadata."
+    },
+    "/media/{mediaId}/chunks/{chunkIdx}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Chunked image data URL slices."
+    }
+  }
+}
