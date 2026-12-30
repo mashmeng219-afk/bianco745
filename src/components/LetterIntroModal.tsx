@@ -82,11 +82,18 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
   const [stampUploading, setStampUploading] = useState(false);
   const [profile, setProfile] = useState<LetterIntroProfile>(() => DEFAULT_LETTER_PROFILE);
   const [savedFlag, setSavedFlag] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const stampInputRef = useRef<HTMLInputElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const cloudTimerRef = useRef<number | null>(null);
+  const latestProfileRef = useRef<LetterIntroProfile>(profile);
+  const dirtyRef = useRef(false);
+
+  useEffect(() => {
+    latestProfileRef.current = profile;
+  }, [profile]);
 
   // Ensure editing turns off if not admin
   useEffect(() => {
@@ -142,26 +149,84 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
     };
   }, []);
 
-  // Close cleanly on Escape key
+  // Close cleanly on Escape key (flush pending save if dirty)
   useEffect(() => {
     if (!rendered) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (canEdit && dirtyRef.current) {
+          if (cloudTimerRef.current !== null) {
+            window.clearTimeout(cloudTimerRef.current);
+            cloudTimerRef.current = null;
+          }
+          dirtyRef.current = false;
+          saveLetterIntroToFirestore(latestProfileRef.current).catch((err) => {
+            console.error('Failed to save letter intro to Firestore:', err);
+          });
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [rendered, onClose]);
+  }, [rendered, onClose, canEdit]);
+
+  const flushCloudSave = () => {
+    if (!canEdit || !dirtyRef.current) return;
+    if (cloudTimerRef.current !== null) {
+      window.clearTimeout(cloudTimerRef.current);
+      cloudTimerRef.current = null;
+    }
+    dirtyRef.current = false;
+    setSaveError(null);
+    saveLetterIntroToFirestore(latestProfileRef.current)
+      .then(() => {
+        setSavedFlag(true);
+        if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = window.setTimeout(() => setSavedFlag(false), 1600);
+      })
+      .catch((err) => {
+        console.error('Failed to save letter intro to Firestore:', err);
+        setSaveError(err instanceof Error ? err.message : '서버 저장에 실패했습니다.');
+      });
+  };
 
   const queueCloudSave = (next: LetterIntroProfile) => {
     if (!canEdit) return;
+    latestProfileRef.current = next;
+    dirtyRef.current = true;
+    setSaveError(null);
     if (cloudTimerRef.current !== null) window.clearTimeout(cloudTimerRef.current);
     cloudTimerRef.current = window.setTimeout(() => {
-      saveLetterIntroToFirestore(next).catch((err) => {
-        console.error('Failed to save letter intro to Firestore:', err);
-      });
-    }, 1000);
+      cloudTimerRef.current = null;
+      dirtyRef.current = false;
+      saveLetterIntroToFirestore(next)
+        .then(() => {
+          setSavedFlag(true);
+          if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+          savedTimerRef.current = window.setTimeout(() => setSavedFlag(false), 1400);
+        })
+        .catch((err) => {
+          console.error('Failed to save letter intro to Firestore:', err);
+          setSaveError(err instanceof Error ? err.message : '서버 저장에 실패했습니다.');
+        });
+    }, 900);
+  };
+
+  const handleToggleEditing = () => {
+    if (!canEdit) return;
+    if (editing) {
+      flushCloudSave();
+      setEditing(false);
+    } else {
+      setSaveError(null);
+      setEditing(true);
+    }
+  };
+
+  const handleClose = () => {
+    flushCloudSave();
+    onClose();
   };
 
   const updateField = <K extends keyof LetterIntroProfile>(
@@ -175,9 +240,6 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
       queueCloudSave(next);
       return next;
     });
-    setSavedFlag(true);
-    if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
-    savedTimerRef.current = window.setTimeout(() => setSavedFlag(false), 1200);
   };
 
   const handleStampUpload = async (file: File | null) => {
@@ -220,7 +282,7 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
     >
       {/* Dimmed + blurred editorial backdrop (click outside to slide envelope back up) */}
       <div
-        onClick={onClose}
+        onClick={handleClose}
         className={`fixed inset-0 bg-[#0F1B33]/38 backdrop-blur-[5px] ${
           closing ? 'letter-backdrop-out' : 'letter-backdrop-in'
         }`}
@@ -259,7 +321,7 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
           {canEdit && (
             <button
               type="button"
-              onClick={() => setEditing((v) => !v)}
+              onClick={handleToggleEditing}
               className={`inline-flex items-center gap-1 px-2.5 py-1 border font-ibm-mono text-[10px] font-medium tracking-[0.08em] cursor-pointer transition-colors ${
                 editing
                   ? 'bg-[#1E3A8A] text-[#F7F6F2] border-[#1E3A8A]'
@@ -272,7 +334,7 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
           )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="편지 닫기"
             className="w-7 h-7 flex items-center justify-center bg-[#FCFBF7]/92 text-[#1E3A8A] border border-[#1E3A8A]/35 hover:bg-[#1E3A8A] hover:text-[#F7F6F2] transition-colors cursor-pointer"
           >
@@ -307,7 +369,11 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
           </svg>
 
           {/* 2. Protruding Cream Letter Card inside the Envelope */}
-          <div className="relative z-10 w-[87%] mx-auto bg-[#FCFBF7] text-[#1E293B] border border-[#1E3A8A]/14 shadow-[0_14px_30px_-10px_rgba(15,23,42,0.22)] px-6 sm:px-9 pt-5 pb-24 sm:pb-28 letter-card-emerge">
+          <div
+            className={`relative z-10 w-[87%] mx-auto bg-[#FCFBF7] text-[#1E293B] border border-[#1E3A8A]/14 shadow-[0_14px_30px_-10px_rgba(15,23,42,0.22)] px-6 sm:px-9 pt-5 letter-card-emerge ${
+              editing ? 'pb-36 sm:pb-44' : 'pb-24 sm:pb-28'
+            }`}
+          >
             {/* Subtle paper fiber noise over letter card */}
             <div
               aria-hidden="true"
@@ -446,15 +512,26 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
             </div>
 
             {/* Self-Introduction Bio */}
-            <div className="relative max-w-[380px] mx-auto text-center space-y-3">
+            <div className="relative z-30 max-w-[380px] mx-auto text-center space-y-3">
+              {canEdit && saveError && (
+                <p className="text-[11px] text-[#991B1B] bg-[#FEF2F2] border border-[#FCA5A5] px-2.5 py-1.5 text-left break-words">
+                  저장 실패: {saveError}
+                </p>
+              )}
               {editing ? (
-                <textarea
-                  value={profile.bio}
-                  onChange={(e) => updateField('bio', e.target.value)}
-                  rows={4}
-                  aria-label="자기소개 글"
-                  className="w-full px-2.5 py-2 bg-[#F7F6F2] border border-dashed border-[#1E3A8A]/30 text-[12.5px] leading-[1.7] text-[#1E293B] text-center resize-none focus:outline-none focus:border-[#1D4ED8]"
-                />
+                <label className="block text-left space-y-1">
+                  <span className="block font-ibm-mono text-[9.5px] tracking-[0.12em] uppercase text-[#1E3A8A]/70 text-center">
+                    자기소개
+                  </span>
+                  <textarea
+                    value={profile.bio}
+                    onChange={(e) => updateField('bio', e.target.value)}
+                    rows={5}
+                    placeholder="자기소개 문구를 입력하세요."
+                    aria-label="자기소개 글"
+                    className="w-full min-h-[112px] px-3 py-2 bg-[#F7F6F2] border border-dashed border-[#1E3A8A]/35 text-[12.5px] leading-[1.7] text-[#1E293B] text-center resize-y focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                </label>
               ) : (
                 <p className="text-[12.5px] sm:text-[13px] leading-[1.75] text-[#273347] whitespace-pre-line">
                   {profile.bio}
@@ -525,16 +602,37 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
                 ))
               )}
 
+              {canEdit && !editing && (
+                <div className="pt-2 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleToggleEditing}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#EFF6FF] border border-[#1E3A8A]/30 text-[#1E3A8A] font-ibm-mono text-[10px] font-medium tracking-[0.08em] hover:bg-[#1E3A8A] hover:text-[#F7F6F2] transition-colors cursor-pointer"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>자기소개 수정</span>
+                  </button>
+                </div>
+              )}
+
               {editing && (
-                <div className="flex items-center justify-center gap-3 pt-1">
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                   <input
                     type="text"
                     value={profile.ribbonText}
                     onChange={(e) => updateField('ribbonText', e.target.value)}
                     placeholder="상단 리본 문구"
                     aria-label="상단 필기체 리본 문구"
-                    className="w-28 text-center px-2 py-0.5 bg-[#F7F6F2] border border-dashed border-[#1E3A8A]/25 font-script text-[13px] text-[#1E3A8A] focus:outline-none"
+                    className="w-28 text-center px-2 py-1 bg-[#F7F6F2] border border-dashed border-[#1E3A8A]/25 font-script text-[13px] text-[#1E3A8A] focus:outline-none"
                   />
+                  <button
+                    type="button"
+                    onClick={handleToggleEditing}
+                    className="inline-flex items-center gap-1 px-3 py-1 bg-[#1E3A8A] text-[#F7F6F2] font-ibm-mono text-[10px] font-medium tracking-[0.06em] hover:bg-[#1D4ED8] cursor-pointer transition-colors"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>저장 · 완료</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handleReset}
