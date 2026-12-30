@@ -17,30 +17,42 @@ export function loadPairsFromStorage(): PairArchiveItem[] {
   }
 }
 
-export function savePairsToStorage(pairs: PairArchiveItem[]): { ok: boolean; error?: string } {
-  try {
-    localStorage.setItem(PAIR_STORAGE_KEY, JSON.stringify(pairs));
-    return { ok: true };
-  } catch (err) {
-    return {
-      ok: false,
-      error:
-        err instanceof Error
-          ? `브라우저 저장 공간(localStorage)이 부족합니다: ${err.message}`
-          : 'localStorage 저장에 실패했습니다. 이미지 크기를 줄여 다시 시도해 주세요.',
-    };
+/**
+ * Compresses an uploaded image file to WebP (long edge <= 1600px) while
+ * preserving alpha transparency. Keeps animated GIF and SVG files as-is.
+ */
+function encodeCanvasWebpWithStepDown(
+  canvas: HTMLCanvasElement,
+  preferredFallbackMime: 'image/png' | 'image/jpeg',
+  initialQuality: number
+): string {
+  const qualities = [initialQuality, 0.72, 0.62, 0.52].filter(
+    (q, i, arr) => q <= initialQuality && arr.indexOf(q) === i
+  );
+  let lastResult = '';
+  for (const q of qualities) {
+    const webp = canvas.toDataURL('image/webp', q);
+    if (!webp.startsWith('data:image/webp')) {
+      return preferredFallbackMime === 'image/png'
+        ? canvas.toDataURL('image/png')
+        : canvas.toDataURL('image/jpeg', initialQuality);
+    }
+    lastResult = webp;
+    if (webp.length <= 680_000) {
+      return webp;
+    }
   }
+  return lastResult;
 }
 
-/**
- * Compresses an uploaded image file to a lightweight Base64 Data URL so it
- * persists reliably in localStorage while preserving PNG transparency when needed.
- */
 export async function fileToOptimizedDataUrl(
   file: File,
-  maxDimension = 1100,
+  maxDimension = 1600,
   quality = 0.82
 ): Promise<string> {
+  const safeMax = Math.min(Math.max(1, maxDimension), 1600);
+  const safeQuality = Math.min(Math.max(0.4, quality), 0.92);
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('파일을 읽지 못했습니다.'));
@@ -48,6 +60,11 @@ export async function fileToOptimizedDataUrl(
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) {
         reject(new Error('이미지 데이터가 비어 있습니다.'));
+        return;
+      }
+
+      if (file.type === 'image/gif' || file.type === 'image/svg+xml') {
+        resolve(dataUrl);
         return;
       }
 
@@ -60,7 +77,7 @@ export async function fileToOptimizedDataUrl(
           resolve(dataUrl);
           return;
         }
-        const scale = Math.min(1, maxDimension / Math.max(w, h));
+        const scale = Math.min(1, safeMax / Math.max(w, h));
         const tw = Math.max(1, Math.round(w * scale));
         const th = Math.max(1, Math.round(h * scale));
 
@@ -74,18 +91,19 @@ export async function fileToOptimizedDataUrl(
         }
         ctx.drawImage(img, 0, 0, tw, th);
 
-        const isPng = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
+        const mightHaveAlpha =
+          file.type === 'image/png' ||
+          file.type === 'image/webp' ||
+          file.type === 'image/avif' ||
+          /\.(png|webp|avif)$/i.test(file.name);
         try {
-          if (isPng) {
-            const webp = canvas.toDataURL('image/webp', quality);
-            if (webp.startsWith('data:image/webp')) {
-              resolve(webp);
-              return;
-            }
-            resolve(canvas.toDataURL('image/png'));
-          } else {
-            resolve(canvas.toDataURL('image/jpeg', quality));
-          }
+          resolve(
+            encodeCanvasWebpWithStepDown(
+              canvas,
+              mightHaveAlpha ? 'image/png' : 'image/jpeg',
+              safeQuality
+            )
+          );
         } catch {
           resolve(dataUrl);
         }

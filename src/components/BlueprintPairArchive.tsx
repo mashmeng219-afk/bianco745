@@ -10,7 +10,6 @@ import {
   generateBlueprintPairId,
   generateObjectId,
   loadBlueprintPairs,
-  saveBlueprintPairs,
 } from '../data/pairs';
 import { StageCanvas } from './StageCanvas';
 import { ObjectStudioDrawer } from './ObjectStudioDrawer';
@@ -42,6 +41,12 @@ export const BlueprintPairArchive: React.FC = () => {
   const cloudSyncTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const slideTimerRef = useRef<number | null>(null);
+  const dirtyPairIdsRef = useRef<Set<string>>(new Set());
+  const pairsRef = useRef<BlueprintPairItem[]>(pairs);
+
+  useEffect(() => {
+    pairsRef.current = pairs;
+  }, [pairs]);
 
   const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, pairs.length - 1)));
   const activePair = pairs[safeIndex] ?? pairs[0];
@@ -93,7 +98,7 @@ export const BlueprintPairArchive: React.FC = () => {
     };
   }, [isAdmin]);
 
-  // Auto-save to localStorage + debounced Firestore write ONLY for verified admin
+  // Auto-save ONLY modified pairs directly to Firestore for verified admin (never localStorage)
   useEffect(() => {
     if (!remoteLoaded) return;
     if (!hydratedRef.current) {
@@ -101,19 +106,40 @@ export const BlueprintPairArchive: React.FC = () => {
       return;
     }
     if (!isAdmin) return;
-    const res = saveBlueprintPairs(pairs);
-    if (!res.ok && res.error) {
-      setStorageError(res.error);
-    }
+    if (dirtyPairIdsRef.current.size === 0) return;
+
     if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
     cloudSyncTimerRef.current = window.setTimeout(() => {
-      pairs.forEach((p, idx) => {
-        saveBlueprintPairToFirestore(p, idx).catch((err) => {
-          setStorageError(err instanceof Error ? err.message : '서버 저장 실패');
+      cloudSyncTimerRef.current = null;
+      const pendingIds = Array.from(dirtyPairIdsRef.current);
+      dirtyPairIdsRef.current.clear();
+      if (pendingIds.length === 0) return;
+
+      const currentPairs = pairsRef.current;
+      const tasks = pendingIds
+        .map((id) => {
+          const idx = currentPairs.findIndex((p) => p.id === id);
+          if (idx === -1) return null;
+          return saveBlueprintPairToFirestore(currentPairs[idx], idx);
+        })
+        .filter((t): t is Promise<void> => t !== null);
+
+      if (tasks.length === 0) return;
+
+      Promise.all(tasks)
+        .then(() => {
+          setStorageError(null);
+          showToast('서버에 저장됨');
+        })
+        .catch((err) => {
+          setStorageError(
+            err instanceof Error
+              ? `서버 저장 실패: ${err.message}`
+              : '서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+          );
         });
-      });
-    }, 1000);
-  }, [pairs, isAdmin, remoteLoaded]);
+    }, 700);
+  }, [pairs, isAdmin, remoteLoaded, showToast]);
 
   // Clear pending timers on unmount
   useEffect(() => {
@@ -177,6 +203,8 @@ export const BlueprintPairArchive: React.FC = () => {
 
   const handleUpdatePair = useCallback(
     (patch: Partial<BlueprintPairItem>) => {
+      const targetId = pairsRef.current[safeIndex]?.id;
+      if (targetId) dirtyPairIdsRef.current.add(targetId);
       setPairs((prev) =>
         prev.map((item, idx) =>
           idx === safeIndex ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item
@@ -188,6 +216,8 @@ export const BlueprintPairArchive: React.FC = () => {
 
   const handleAddObjects = useCallback(
     (newObjects: StageObjectItem[]) => {
+      const targetId = pairsRef.current[safeIndex]?.id;
+      if (targetId) dirtyPairIdsRef.current.add(targetId);
       setPairs((prev) =>
         prev.map((item, idx) =>
           idx === safeIndex
@@ -206,6 +236,8 @@ export const BlueprintPairArchive: React.FC = () => {
 
   const handleUpdateObject = useCallback(
     (id: string, patch: Partial<StageObjectItem>) => {
+      const targetId = pairsRef.current[safeIndex]?.id;
+      if (targetId) dirtyPairIdsRef.current.add(targetId);
       setPairs((prev) =>
         prev.map((item, idx) =>
           idx === safeIndex
@@ -230,6 +262,8 @@ export const BlueprintPairArchive: React.FC = () => {
 
   const handleDeleteObject = useCallback(
     (id: string) => {
+      const targetId = pairsRef.current[safeIndex]?.id;
+      if (targetId) dirtyPairIdsRef.current.add(targetId);
       setPairs((prev) =>
         prev.map((item, idx) =>
           idx === safeIndex
@@ -305,6 +339,7 @@ export const BlueprintPairArchive: React.FC = () => {
     };
 
     const nextIdx = pairs.length;
+    dirtyPairIdsRef.current.add(created.id);
     setPairs((prev) => [...prev, created]);
     setActiveIndex(nextIdx);
     setSelectedObjectId(created.objects[0]?.id ?? null);
@@ -314,11 +349,18 @@ export const BlueprintPairArchive: React.FC = () => {
   const handleDeletePair = useCallback(
     (id: string) => {
       if (!isAdmin || pairs.length <= 1) return;
+      dirtyPairIdsRef.current.delete(id);
       const nextPairs = pairs.filter((p) => p.id !== id);
       setPairs(nextPairs);
       setActiveIndex((prev) => Math.max(0, Math.min(prev, nextPairs.length - 1)));
       setSelectedObjectId(null);
-      deleteBlueprintPairFromFirestore(id).catch(() => {});
+      deleteBlueprintPairFromFirestore(id).catch((err) => {
+        setStorageError(
+          err instanceof Error
+            ? `서버 삭제 실패: ${err.message}`
+            : '서버에서 슬라이드를 삭제하지 못했습니다.'
+        );
+      });
       showToast('슬라이드 삭제됨');
     },
     [isAdmin, pairs, showToast]
@@ -326,6 +368,7 @@ export const BlueprintPairArchive: React.FC = () => {
 
   const handleImportPairs = useCallback(
     (nextPairs: BlueprintPairItem[]) => {
+      nextPairs.forEach((p) => dirtyPairIdsRef.current.add(p.id));
       setPairs(nextPairs);
       setActiveIndex(0);
       setSelectedObjectId(null);
@@ -335,6 +378,7 @@ export const BlueprintPairArchive: React.FC = () => {
   );
 
   const handleResetDefaults = useCallback(() => {
+    INITIAL_BLUEPRINT_PAIRS.forEach((p) => dirtyPairIdsRef.current.add(p.id));
     setPairs(INITIAL_BLUEPRINT_PAIRS);
     setActiveIndex(0);
     setSelectedObjectId(null);

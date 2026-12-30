@@ -105,8 +105,8 @@ async function processImageFile(
     return { blob: file, mimeType: file.type, name: file.name };
   }
 
-  const maxDimension = options?.maxDimension ?? 2200;
-  const quality = options?.quality ?? 0.86;
+  const maxDimension = Math.min(Math.max(1, options?.maxDimension ?? 1600), 1600);
+  const quality = options?.quality ?? 0.84;
 
   return new Promise((resolve) => {
     const tempUrl = URL.createObjectURL(file);

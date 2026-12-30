@@ -164,16 +164,42 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onBackToArchive }) => {
               )}
 
               {summary && (
-                <div className="p-3 bg-[#ECFDF5] border border-[#6EE7B7] text-[#065F46] text-[11.5px] space-y-1">
+                <div
+                  className={`p-3 border text-[11.5px] space-y-1.5 ${
+                    summary.verified
+                      ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46]'
+                      : 'bg-[#FEF3C7] border-[#FCD34D] text-[#92400E]'
+                  }`}
+                >
                   <p className="font-semibold flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>이전 완료</span>
+                    {summary.verified ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      {summary.verified
+                        ? '이전 및 서버에서 다시 읽기 검증 완료'
+                        : '이전 완료 (일부 검증 경고)'}
+                    </span>
                   </p>
                   <p>
                     이미지 {summary.mediaAssets}건 · 메인 {summary.blueprintPairs}건 · 편지지{' '}
                     {summary.letterIntro ? '1건' : '0건'} · 페어 {summary.pairArchiveItems}건 · 작품{' '}
                     {summary.seriesCount}권 · 로그 {summary.logCount}편
                   </p>
+                  <p className="text-[10.5px] opacity-85">
+                    기존 브라우저(localStorage · IndexedDB) 데이터는 삭제되지 않고 그대로 보관됩니다.
+                  </p>
+                  {summary.verificationErrors.length > 0 && (
+                    <ul className="list-disc list-inside text-[10.5px] space-y-0.5 pt-1 border-t border-[#F59E0B]/40">
+                      {summary.verificationErrors.map((msg, i) => (
+                        <li key={i} className="break-words">
+                          {msg}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
 

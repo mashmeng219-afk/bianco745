@@ -16,7 +16,6 @@ import {
   fileToOptimizedDataUrl,
   generatePairId,
   loadPairsFromStorage,
-  savePairsToStorage,
 } from '../../pairArchive/storage';
 import { PairStageFolder } from './PairStageFolder';
 import { PairStampOverlay } from './PairStampOverlay';
@@ -62,6 +61,12 @@ export const PairArchiveWorkspace: React.FC = () => {
   const toastTimerRef = useRef<number | null>(null);
   const cloudSyncTimerRef = useRef<number | null>(null);
   const hasHydrated = useRef(false);
+  const dirtyPairIdsRef = useRef<Set<string>>(new Set());
+  const pairsRef = useRef<PairArchiveItem[]>(pairs);
+
+  useEffect(() => {
+    pairsRef.current = pairs;
+  }, [pairs]);
 
   const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, pairs.length - 1)));
   const activePair = pairs[safeIndex] ?? pairs[0];
@@ -100,7 +105,7 @@ export const PairArchiveWorkspace: React.FC = () => {
     };
   }, [isAdmin]);
 
-  // Auto-save to localStorage + debounced Firestore write ONLY for verified admin
+  // Auto-save ONLY modified pairs directly to Firestore for verified admin (never localStorage)
   useEffect(() => {
     if (!remoteLoaded) return;
     if (!hasHydrated.current) {
@@ -108,24 +113,41 @@ export const PairArchiveWorkspace: React.FC = () => {
       return;
     }
     if (!isAdmin) return;
-    const res = savePairsToStorage(pairs);
-    if (!res.ok) {
-      setStorageWarning(res.error ?? '저장 실패');
-    } else {
-      setStorageWarning(null);
-      setSavedToast(true);
-      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = window.setTimeout(() => setSavedToast(false), 1400);
-    }
+    if (dirtyPairIdsRef.current.size === 0) return;
 
     if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
     cloudSyncTimerRef.current = window.setTimeout(() => {
-      pairs.forEach((p, idx) => {
-        savePairArchiveItemToFirestore(p, idx).catch((err) => {
-          setStorageWarning(err instanceof Error ? err.message : '서버 저장 실패');
+      cloudSyncTimerRef.current = null;
+      const pendingIds = Array.from(dirtyPairIdsRef.current);
+      dirtyPairIdsRef.current.clear();
+      if (pendingIds.length === 0) return;
+
+      const currentPairs = pairsRef.current;
+      const tasks = pendingIds
+        .map((id) => {
+          const idx = currentPairs.findIndex((p) => p.id === id);
+          if (idx === -1) return null;
+          return savePairArchiveItemToFirestore(currentPairs[idx], idx);
+        })
+        .filter((t): t is Promise<void> => t !== null);
+
+      if (tasks.length === 0) return;
+
+      Promise.all(tasks)
+        .then(() => {
+          setStorageWarning(null);
+          setSavedToast(true);
+          if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = window.setTimeout(() => setSavedToast(false), 1400);
+        })
+        .catch((err) => {
+          setStorageWarning(
+            err instanceof Error
+              ? `서버 저장 실패: ${err.message}`
+              : '서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+          );
         });
-      });
-    }, 1000);
+    }, 700);
   }, [pairs, isAdmin, remoteLoaded]);
 
   // Clear timers on unmount
@@ -195,9 +217,11 @@ export const PairArchiveWorkspace: React.FC = () => {
 
   const handleUpdatePair = (patch: Partial<PairArchiveItem>) => {
     if (!activePair) return;
+    const targetId = activePair.id;
     const now = new Date().toISOString();
+    dirtyPairIdsRef.current.add(targetId);
     setPairs((prev) =>
-      prev.map((p) => (p.id === activePair.id ? { ...p, ...patch, updatedAt: now } : p))
+      prev.map((p) => (p.id === targetId ? { ...p, ...patch, updatedAt: now } : p))
     );
   };
 
@@ -246,6 +270,7 @@ export const PairArchiveWorkspace: React.FC = () => {
       updatedAt: new Date().toISOString(),
     };
     const nextIdx = pairs.length;
+    dirtyPairIdsRef.current.add(newPair.id);
     setPairs((prev) => [...prev, newPair]);
     setSlideDirection('next');
     setActiveIndex(nextIdx);
@@ -255,14 +280,21 @@ export const PairArchiveWorkspace: React.FC = () => {
 
   const handleDeletePair = (id: string) => {
     if (!isAdmin || pairs.length <= 1) return;
+    dirtyPairIdsRef.current.delete(id);
     setPairs((prev) => prev.filter((p) => p.id !== id));
     setActiveIndex((prev) => Math.max(0, Math.min(prev, pairs.length - 2)));
-    deletePairArchiveItemFromFirestore(id).catch(() => {});
+    deletePairArchiveItemFromFirestore(id).catch((err) => {
+      setStorageWarning(
+        err instanceof Error
+          ? `서버 삭제 실패: ${err.message}`
+          : '서버에서 페어 파일을 삭제하지 못했습니다.'
+      );
+    });
   };
 
   const handleUploadObjectPng = async (key: keyof PairObjects, file: File) => {
     if (!isAdmin) return;
-    const url = await fileToOptimizedDataUrl(file, 1200, 0.85);
+    const url = await fileToOptimizedDataUrl(file, 1600, 0.84);
     handleUpdateObjects({ [key]: url });
   };
 
@@ -513,7 +545,15 @@ export const PairArchiveWorkspace: React.FC = () => {
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           e.target.value = '';
-                          if (file) handleUploadObjectPng(key, file).catch(() => {});
+                          if (file) {
+                            handleUploadObjectPng(key, file).catch((err) => {
+                              setStorageWarning(
+                                err instanceof Error
+                                  ? `이미지 업로드 실패: ${err.message}`
+                                  : '이미지 업로드에 실패했습니다.'
+                              );
+                            });
+                          }
                         }}
                       />
                     </label>
@@ -546,7 +586,7 @@ export const PairArchiveWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* localStorage quota warning */}
+      {/* Server save / upload error warning */}
       {storageWarning && (
         <div
           role="alert"

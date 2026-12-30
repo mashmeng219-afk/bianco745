@@ -650,11 +650,14 @@ export interface MigrationSummary {
   letterIntro: boolean;
   seriesCount: number;
   logCount: number;
+  verified: boolean;
+  verificationErrors: string[];
 }
 
 export async function fetchMigrationStatus(): Promise<{
   updatedAt?: string;
   counts?: Record<string, number>;
+  verified?: boolean;
 } | null> {
   try {
     const snap = await getDoc(doc(db, 'site', 'migrationStatus'));
@@ -667,6 +670,7 @@ export async function fetchMigrationStatus(): Promise<{
         data.counts && typeof data.counts === 'object'
           ? (data.counts as Record<string, number>)
           : undefined,
+      verified: typeof data.verified === 'boolean' ? data.verified : undefined,
     };
   } catch {
     return null;
@@ -684,7 +688,14 @@ export async function migrateLocalDataToFirestore(
     letterIntro: false,
     seriesCount: 0,
     logCount: 0,
+    verified: false,
+    verificationErrors: [],
   };
+
+  const writtenMediaIds: string[] = [];
+  const writtenSeries: { id: string; logCount: number }[] = [];
+  const writtenBpIds: string[] = [];
+  const writtenPairIds: string[] = [];
 
   // 1. Upload all IndexedDB binary image assets to chunked /media/{assetId}
   onProgress?.('브라우저(IndexedDB) 이미지 자산을 서버로 옮기는 중...');
@@ -699,6 +710,7 @@ export async function migrateLocalDataToFirestore(
       mimeType: info.mimeType,
       skipIfExists: true,
     });
+    writtenMediaIds.push(sanitizeFirestoreId(assetId, 'media'));
     summary.mediaAssets += 1;
   }
 
@@ -711,11 +723,12 @@ export async function migrateLocalDataToFirestore(
     const s = idbState.series[i];
     onProgress?.(`로그 아카이브 저장 중 (${i + 1}/${idbState.series.length}): ${s.title}`);
     await saveSeriesToFirestore(s, i, { includeLogs: true });
+    writtenSeries.push({ id: sanitizeFirestoreId(s.id, 'ser'), logCount: s.logs.length });
     summary.seriesCount += 1;
     summary.logCount += s.logs.length;
   }
 
-  // 3. Migrate MAIN Blueprint Pairs (localStorage)
+  // 3. Migrate MAIN Blueprint Pairs (localStorage, read-only)
   try {
     const rawBp = localStorage.getItem(BLUEPRINT_LS_KEY);
     if (rawBp) {
@@ -725,15 +738,18 @@ export async function migrateLocalDataToFirestore(
         const items = parsed.slice(0, 1) as BlueprintPairItem[];
         for (let i = 0; i < items.length; i++) {
           await saveBlueprintPairToFirestore(items[i], i);
+          writtenBpIds.push(sanitizeFirestoreId(items[i].id, 'bp_pair'));
           summary.blueprintPairs += 1;
         }
       }
     }
   } catch (err) {
-    console.warn('Blueprint pair migration skipped:', err);
+    summary.verificationErrors.push(
+      `메인 화면 이전 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`
+    );
   }
 
-  // 4. Migrate Letter Intro Modal (localStorage)
+  // 4. Migrate Letter Intro Modal (localStorage, read-only)
   try {
     const rawLetter = localStorage.getItem(LETTER_LS_KEY);
     if (rawLetter) {
@@ -745,10 +761,12 @@ export async function migrateLocalDataToFirestore(
       }
     }
   } catch (err) {
-    console.warn('Letter intro migration skipped:', err);
+    summary.verificationErrors.push(
+      `편지지 이전 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`
+    );
   }
 
-  // 5. Migrate PAIR ARCHIVE dossiers (localStorage)
+  // 5. Migrate PAIR ARCHIVE dossiers (localStorage, read-only)
   try {
     const rawPair = localStorage.getItem(PAIR_ARCHIVE_LS_KEY);
     if (rawPair) {
@@ -759,17 +777,117 @@ export async function migrateLocalDataToFirestore(
           const item = parsed[i] as PairArchiveItem;
           onProgress?.(`페어 아카이브 저장 중 (${i + 1}/${parsed.length}): ${item.title}`);
           await savePairArchiveItemToFirestore(item, i);
+          writtenPairIds.push(sanitizeFirestoreId(item.id, 'pair'));
           summary.pairArchiveItems += 1;
         }
       }
     }
   } catch (err) {
-    console.warn('Pair archive migration skipped:', err);
+    summary.verificationErrors.push(
+      `페어 아카이브 이전 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`
+    );
   }
 
-  // 6. Save admin-only migration status record (never deletes local data!)
+  // 6. Read-back verification from Firestore (never deletes local data!)
+  onProgress?.('서버에서 저장된 데이터를 다시 읽어 검증하는 중...');
+  try {
+    const metaSnap = await getDoc(doc(db, 'site', 'meta'));
+    if (!metaSnap.exists()) {
+      summary.verificationErrors.push('site/meta 문서를 서버에서 다시 읽지 못했습니다.');
+    }
+  } catch (err) {
+    summary.verificationErrors.push(
+      `site/meta 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
+    );
+  }
+
+  for (const mediaId of writtenMediaIds) {
+    try {
+      const metaSnap = await getDoc(doc(db, 'media', mediaId));
+      if (!metaSnap.exists()) {
+        summary.verificationErrors.push(`이미지(${mediaId}) 메타 문서를 찾지 못했습니다.`);
+        continue;
+      }
+      const expectedChunks = Number((metaSnap.data() as { chunkCount?: number }).chunkCount ?? 1);
+      const chunksSnap = await getDocs(collection(db, 'media', mediaId, 'chunks'));
+      if (chunksSnap.size < expectedChunks) {
+        summary.verificationErrors.push(
+          `이미지(${mediaId}) 조각 누락: ${chunksSnap.size}/${expectedChunks}`
+        );
+      }
+    } catch (err) {
+      summary.verificationErrors.push(
+        `이미지(${mediaId}) 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
+      );
+    }
+  }
+
+  for (const entry of writtenSeries) {
+    try {
+      const sSnap = await getDoc(doc(db, 'series', entry.id));
+      if (!sSnap.exists()) {
+        summary.verificationErrors.push(`작품(${entry.id}) 문서를 찾지 못했습니다.`);
+        continue;
+      }
+      const logsSnap = await getDocs(collection(db, 'series', entry.id, 'logs'));
+      if (logsSnap.size < entry.logCount) {
+        summary.verificationErrors.push(
+          `작품(${entry.id}) 로그 수 불일치: ${logsSnap.size}/${entry.logCount}`
+        );
+      }
+    } catch (err) {
+      summary.verificationErrors.push(
+        `작품(${entry.id}) 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
+      );
+    }
+  }
+
+  for (const bpId of writtenBpIds) {
+    try {
+      const snap = await getDoc(doc(db, 'blueprintPairs', bpId));
+      if (!snap.exists()) {
+        summary.verificationErrors.push(`메인 구성(${bpId})을 찾지 못했습니다.`);
+      }
+    } catch (err) {
+      summary.verificationErrors.push(
+        `메인 구성(${bpId}) 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
+      );
+    }
+  }
+
+  if (summary.letterIntro) {
+    try {
+      const snap = await getDoc(doc(db, 'site', 'letterIntro'));
+      if (!snap.exists()) {
+        summary.verificationErrors.push('편지지(site/letterIntro) 문서를 찾지 못했습니다.');
+      }
+    } catch (err) {
+      summary.verificationErrors.push(
+        `편지지 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
+      );
+    }
+  }
+
+  for (const pairId of writtenPairIds) {
+    try {
+      const snap = await getDoc(doc(db, 'pairArchive', pairId));
+      if (!snap.exists()) {
+        summary.verificationErrors.push(`페어(${pairId}) 문서를 찾지 못했습니다.`);
+      }
+    } catch (err) {
+      summary.verificationErrors.push(
+        `페어(${pairId}) 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
+      );
+    }
+  }
+
+  summary.verified = summary.verificationErrors.length === 0;
+
+  // 7. Save admin-only migration status record (never deletes local data!)
   await setDoc(doc(db, 'site', 'migrationStatus'), {
     adminEmail: capString(adminEmail, 200),
+    verified: summary.verified,
+    verificationErrorCount: summary.verificationErrors.length,
     counts: {
       mediaAssets: summary.mediaAssets,
       blueprintPairs: summary.blueprintPairs,
@@ -781,6 +899,10 @@ export async function migrateLocalDataToFirestore(
     updatedAt: serverTimestamp(),
   });
 
-  onProgress?.('데이터 이전이 완료되었습니다. 기존 브라우저 데이터는 그대로 보관됩니다.');
+  onProgress?.(
+    summary.verified
+      ? '데이터 이전 및 서버 재조회 검증이 완료되었습니다. 기존 브라우저 데이터는 그대로 보관됩니다.'
+      : `데이터 이전은 마쳤으나 ${summary.verificationErrors.length}건의 검증 경고/오류가 있습니다. 기존 브라우저 데이터는 삭제되지 않았습니다.`
+  );
   return summary;
 }

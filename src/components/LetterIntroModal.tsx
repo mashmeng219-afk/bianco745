@@ -50,14 +50,6 @@ function loadLetterProfile(): LetterIntroProfile {
   }
 }
 
-function saveLetterProfile(data: LetterIntroProfile): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    // Ignore storage quota errors silently
-  }
-}
-
 interface LetterIntroModalProps {
   open: boolean;
   onClose: () => void;
@@ -236,7 +228,6 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
     if (!canEdit) return;
     setProfile((prev) => {
       const next = { ...prev, [key]: value };
-      saveLetterProfile(next);
       queueCloudSave(next);
       return next;
     });
@@ -245,9 +236,14 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
   const handleStampUpload = async (file: File | null) => {
     if (!canEdit || !file || !file.type.startsWith('image/')) return;
     setStampUploading(true);
+    setSaveError(null);
     try {
-      const dataUrl = await readUploadedFileAsDataUrl(file, 480, 0.88);
+      const dataUrl = await readUploadedFileAsDataUrl(file, 480, 0.86);
       updateField('stampImage', dataUrl);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : '우표 이미지 처리에 실패했습니다.'
+      );
     } finally {
       setStampUploading(false);
     }
@@ -256,7 +252,6 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
   const handleReset = () => {
     if (!canEdit) return;
     setProfile(DEFAULT_LETTER_PROFILE);
-    saveLetterProfile(DEFAULT_LETTER_PROFILE);
     queueCloudSave(DEFAULT_LETTER_PROFILE);
   };
 
@@ -438,7 +433,11 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
                     accept="image/png,image/jpeg,image/webp,image/gif"
                     className="hidden"
                     onChange={(e) => {
-                      handleStampUpload(e.target.files?.[0] ?? null).catch(() => {});
+                      handleStampUpload(e.target.files?.[0] ?? null).catch((err) => {
+                        setSaveError(
+                          err instanceof Error ? err.message : '우표 업로드에 실패했습니다.'
+                        );
+                      });
                       e.target.value = '';
                     }}
                   />

@@ -66,7 +66,9 @@ function parseMimeFromDataUrl(dataUrl: string): string {
 }
 
 /**
- * Compresses a data URL on canvas if it's oversized so Firestore chunk count stays compact.
+ * Resizes images with long edge > 1600px and re-encodes to WebP while preserving
+ * alpha transparency. Steps quality down if the payload stays large so Firestore
+ * chunk counts stay minimal under the 1MiB per-document limit.
  * Leaves static SVG/GIF untouched.
  */
 async function compressDataUrlIfHuge(dataUrl: string, maxDimension = 1600): Promise<string> {
@@ -74,22 +76,34 @@ async function compressDataUrlIfHuge(dataUrl: string, maxDimension = 1600): Prom
   if (dataUrl.startsWith('data:image/svg') || dataUrl.startsWith('data:image/gif')) {
     return dataUrl;
   }
-  // Skip re-encoding already small images (under ~320KB)
-  if (dataUrl.length < 320_000) return dataUrl;
   if (typeof document === 'undefined') return dataUrl;
+
+  const safeMax = Math.min(Math.max(1, maxDimension), 1600);
+  const isTransparentFriendly =
+    dataUrl.startsWith('data:image/png') ||
+    dataUrl.startsWith('data:image/webp') ||
+    dataUrl.startsWith('data:image/avif');
 
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
-        let { naturalWidth: w, naturalHeight: h } = img;
-        if (!w || !h) {
+        const origW = img.naturalWidth;
+        const origH = img.naturalHeight;
+        if (!origW || !origH) {
           resolve(dataUrl);
           return;
         }
-        const scale = Math.min(1, maxDimension / Math.max(w, h));
-        w = Math.max(1, Math.round(w * scale));
-        h = Math.max(1, Math.round(h * scale));
+        const needsResize = Math.max(origW, origH) > safeMax;
+        const needsCompress = dataUrl.length >= 240_000;
+        if (!needsResize && !needsCompress) {
+          resolve(dataUrl);
+          return;
+        }
+
+        const scale = Math.min(1, safeMax / Math.max(origW, origH));
+        const w = Math.max(1, Math.round(origW * scale));
+        const h = Math.max(1, Math.round(origH * scale));
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
@@ -99,16 +113,43 @@ async function compressDataUrlIfHuge(dataUrl: string, maxDimension = 1600): Prom
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
-        const webp = canvas.toDataURL('image/webp', 0.82);
-        if (webp.startsWith('data:image/webp') && webp.length < dataUrl.length) {
-          resolve(webp);
+
+        // WebP supports RGBA alpha transparency natively; step down quality if still large
+        const qualities = [0.82, 0.72, 0.62, 0.52];
+        let bestWebp = '';
+        for (const q of qualities) {
+          const webp = canvas.toDataURL('image/webp', q);
+          if (!webp.startsWith('data:image/webp')) {
+            bestWebp = '';
+            break;
+          }
+          bestWebp = webp;
+          if (webp.length <= 650_000) {
+            break;
+          }
+        }
+        if (bestWebp && (needsResize || bestWebp.length < dataUrl.length)) {
+          resolve(bestWebp);
           return;
         }
-        const jpeg = canvas.toDataURL('image/jpeg', 0.82);
-        if (jpeg.length < dataUrl.length && !dataUrl.startsWith('data:image/png')) {
-          resolve(jpeg);
+
+        // Fallback only for opaque formats (never force JPEG on PNG/WebP/AVIF to preserve alpha)
+        if (!isTransparentFriendly) {
+          for (const q of qualities) {
+            const jpeg = canvas.toDataURL('image/jpeg', q);
+            if (needsResize || jpeg.length < dataUrl.length) {
+              if (jpeg.length <= 650_000 || q === 0.52) {
+                resolve(jpeg);
+                return;
+              }
+            }
+          }
+        } else if (needsResize) {
+          const png = canvas.toDataURL('image/png');
+          resolve(png.length < dataUrl.length ? png : dataUrl);
           return;
         }
+
         resolve(dataUrl);
       } catch {
         resolve(dataUrl);
@@ -128,7 +169,7 @@ export async function uploadDataUrlToFsMedia(
   rawDataUrl: string,
   options?: { id?: string; name?: string; mimeType?: string; skipIfExists?: boolean }
 ): Promise<string> {
-  const optimized = await compressDataUrlIfHuge(rawDataUrl);
+  const optimized = await compressDataUrlIfHuge(rawDataUrl, 1600);
   const mediaId = options?.id
     ? sanitizeFirestoreId(options.id, 'media')
     : hashStringId(optimized, 'media');
@@ -146,7 +187,7 @@ export async function uploadDataUrlToFsMedia(
     }
   }
 
-  const mimeType = options?.mimeType || parseMimeFromDataUrl(optimized);
+  const mimeType = parseMimeFromDataUrl(optimized) || options?.mimeType || 'image/webp';
   const chunks = splitIntoChunks(optimized, MEDIA_CHUNK_SIZE);
 
   // Batch chunks in safe groups (max 10 docs per batch to stay well under 10MB batch limit)
