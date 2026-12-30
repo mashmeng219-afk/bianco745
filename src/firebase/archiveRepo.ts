@@ -35,13 +35,17 @@ const BLUEPRINT_LS_KEY = 'bianco_blueprint_pair_archive_v1';
 const PAIR_ARCHIVE_LS_KEY = 'bianco_analog_pair_archive_v1';
 const LETTER_LS_KEY = 'bianco_letter_intro_v1';
 
-/** Recursively removes `undefined` fields so Firestore never rejects writes. */
+/** Recursively removes `undefined` fields from plain objects/arrays without corrupting Firestore FieldValue/Timestamp/Date instances. */
 function stripUndefined<T>(value: T): T {
   if (value === null || value === undefined) return value;
   if (Array.isArray(value)) {
     return value.map((item) => stripUndefined(item === undefined ? null : item)) as unknown as T;
   }
   if (typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return value;
+    }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v === undefined) continue;
@@ -107,7 +111,7 @@ export async function fetchSiteMetaFromFirestore(): Promise<Partial<ArchiveState
 }
 
 export async function saveSiteMetaToFirestore(meta: ArchiveState['meta']): Promise<void> {
-  const payload = stripUndefined({
+  const payload = {
     siteTitle: capString(meta.siteTitle || 'Bianco', 120),
     activeView: meta.activeView ?? 'home',
     activeSeriesIndex:
@@ -115,9 +119,9 @@ export async function saveSiteMetaToFirestore(meta: ArchiveState['meta']): Promi
     logSortMode: meta.logSortMode ?? 'volume-date',
     wallpaperScrim: typeof meta.wallpaperScrim === 'number' ? meta.wallpaperScrim : 0.45,
     wallpaper: meta.wallpaper ? stripUndefined(meta.wallpaper) : null,
-    ddays: Array.isArray(meta.ddays) ? meta.ddays.slice(0, 100) : [],
+    ddays: Array.isArray(meta.ddays) ? stripUndefined(meta.ddays.slice(0, 100)) : [],
     updatedAt: serverTimestamp(),
-  });
+  };
 
   try {
     await setDoc(doc(db, 'site', 'meta'), payload);
