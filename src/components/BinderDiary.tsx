@@ -146,7 +146,7 @@ const BookCoverCard: React.FC<{
   onArrowNav,
   btnRef,
 }) => {
-  const coverUrl = useResolvedImageUrl(series.cover);
+  const coverUrl = useResolvedImageUrl(series.cover, { variant: 'thumb' });
   const fileNo = String(index + 1).padStart(2, '0');
   const displayCode = series.code?.trim() || `VOL. ${fileNo}`;
   const displayGlyph = (series.title || displayCode).slice(0, 1).toUpperCase();
@@ -204,6 +204,8 @@ const BookCoverCard: React.FC<{
                 <img
                   src={coverUrl}
                   alt=""
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   style={cropToStyle(series.cover?.crop)}
                   className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
@@ -230,6 +232,8 @@ const BookCoverCard: React.FC<{
                   src={archivalPaperGrain}
                   alt=""
                   aria-hidden="true"
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className={`absolute inset-0 w-full h-full object-cover pointer-events-none select-none ${theme.grainOpacity}`}
                   style={{ mixBlendMode: theme.grainBlend }}
@@ -240,6 +244,8 @@ const BookCoverCard: React.FC<{
                     src={nauticalChartClean}
                     alt=""
                     aria-hidden="true"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="absolute -bottom-6 -right-8 w-[128%] h-auto object-cover opacity-[0.15] rotate-[5deg] pointer-events-none select-none"
                     style={{ mixBlendMode: 'screen' }}
@@ -502,7 +508,7 @@ export const BinderDiary: React.FC<BinderDiaryProps> = ({
           </div>
 
           {/* ===== MOBILE: Clean 2-Column RIDI-Style E-Book Bookshelf Grid ===== */}
-          <div className="flex lg:hidden flex-col w-full px-4 pt-5 pb-10">
+          <div className="flex lg:hidden flex-col w-full px-4 pt-5 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
             <div className="flex items-center justify-between gap-3 pb-4 mb-6 border-b border-[#F5F5F2]/16">
               <div>
                 <h1 className="font-poster text-2xl tracking-[0.06em] text-[#F5F5F2] leading-none">
@@ -516,7 +522,7 @@ export const BinderDiary: React.FC<BinderDiaryProps> = ({
                 <button
                   type="button"
                   onClick={onAddSeries}
-                  className="inline-flex items-center gap-1 px-3 py-2 bg-[#4680FF] text-[#F5F5F2] text-xs font-bold hover:bg-[#3168E3] cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3.5 py-2 bg-[#4680FF] text-[#F5F5F2] text-xs font-bold hover:bg-[#3168E3] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>새 파일</span>

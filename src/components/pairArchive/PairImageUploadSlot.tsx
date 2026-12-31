@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Plus, RotateCcw, Upload } from 'lucide-react';
 import { fileToOptimizedDataUrl } from '../../pairArchive/storage';
+import { useLazyMediaUrl } from '../../hooks/useLazyMediaUrl';
+import { MediaVariant } from '../../firebase/mediaStore';
 
 interface PairImageUploadSlotProps {
   src: string | null;
@@ -17,11 +19,13 @@ interface PairImageUploadSlotProps {
   maxDimension?: number;
   allowClickInReadMode?: boolean;
   fallbackContent?: React.ReactNode;
+  mediaVariant?: MediaVariant;
+  lazy?: boolean;
 }
 
 /**
- * Tactile analog image upload slot with local File -> Base64 Data URL conversion,
- * drag-and-drop support, and instant preview synced to localStorage.
+ * Tactile analog image upload slot with local File -> optimized WebP Data URL conversion
+ * (preserving transparency), lazy fsmedia resolution, and skeleton shimmer placeholders.
  */
 export const PairImageUploadSlot: React.FC<PairImageUploadSlotProps> = ({
   src,
@@ -34,14 +38,21 @@ export const PairImageUploadSlot: React.FC<PairImageUploadSlotProps> = ({
   imgClassName = '',
   emptyLabel,
   darkSurface = true,
-  maxDimension = 1000,
+  maxDimension = 1600,
   allowClickInReadMode = true,
   fallbackContent,
+  mediaVariant = 'full',
+  lazy = true,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const { url: resolvedUrl, loading: mediaLoading, ref: slotRef } = useLazyMediaUrl<HTMLDivElement>(
+    src,
+    { variant: mediaVariant, lazy }
+  );
 
   const canInteract = editing || (allowClickInReadMode && !src);
 
@@ -69,6 +80,7 @@ export const PairImageUploadSlot: React.FC<PairImageUploadSlotProps> = ({
 
   return (
     <div
+      ref={slotRef}
       role={canInteract ? 'button' : undefined}
       tabIndex={canInteract ? 0 : undefined}
       aria-label={`${alt} ${src ? '이미지 교체' : '이미지 업로드'}`}
@@ -113,15 +125,24 @@ export const PairImageUploadSlot: React.FC<PairImageUploadSlotProps> = ({
         }}
       />
 
-      {src ? (
+      {resolvedUrl ? (
         <img
-          src={src}
+          src={resolvedUrl}
           alt={alt}
           draggable={false}
+          loading={lazy ? 'lazy' : undefined}
+          decoding="async"
           referrerPolicy="no-referrer"
           className={`w-full h-full ${
             objectFit === 'contain' ? 'object-contain' : 'object-cover'
           } ${imgClassName}`}
+        />
+      ) : src && mediaLoading ? (
+        <div
+          aria-hidden="true"
+          className={`w-full h-full ${
+            darkSurface ? 'skeleton-shimmer-dark' : 'skeleton-shimmer-light'
+          }`}
         />
       ) : fallbackContent ? (
         fallbackContent

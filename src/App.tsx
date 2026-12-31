@@ -1,29 +1,44 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Lock, LockOpen, X } from 'lucide-react';
 import { AppView, ArchiveState, LogSortMode, SeriesVolume } from './types';
 import { INITIAL_ARCHIVE_STATE } from './modules/seedData';
-import {
-  generateId,
-  loadArchiveStateFromIDB,
-  saveArchiveStateToIDB,
-} from './modules/storage';
-import { CatLoader } from './components/CatLoader';
+import { generateId, loadArchiveStateFromIDB } from './modules/storage';
 import { WaterRipple } from './components/WaterRipple';
-import { SearchBar } from './components/SearchBar';
-import { BinderDiary } from './components/BinderDiary';
-import { SeriesDetailSheet } from './components/SeriesDetailSheet';
 import { BlueprintPairArchive } from './components/BlueprintPairArchive';
-import { PairArchiveWorkspace } from './components/pairArchive/PairArchiveWorkspace';
-import { BackupDrawer } from './components/BackupDrawer';
-import { AdminPage } from './components/AdminPage';
+import { CatLoader } from './components/CatLoader';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { PWAUpdater } from './components/PWAUpdater';
 import { useAuth } from './firebase/authContext';
 import {
   deleteSeriesFromFirestore,
-  fetchAllSeriesFromFirestore,
-  fetchSiteMetaFromFirestore,
   saveSeriesToFirestore,
   saveSiteMetaToFirestore,
+  subscribeSeriesHeaders,
+  subscribeSiteMeta,
 } from './firebase/archiveRepo';
+
+// Route/tab-level code splitting: loaded only when the user opens that page/sheet
+const SearchBar = lazy(() =>
+  import('./components/SearchBar').then((m) => ({ default: m.SearchBar }))
+);
+const BinderDiary = lazy(() =>
+  import('./components/BinderDiary').then((m) => ({ default: m.BinderDiary }))
+);
+const PairArchiveWorkspace = lazy(() =>
+  import('./components/pairArchive/PairArchiveWorkspace').then((m) => ({
+    default: m.PairArchiveWorkspace,
+  }))
+);
+const SeriesDetailSheet = lazy(() =>
+  import('./components/SeriesDetailSheet').then((m) => ({ default: m.SeriesDetailSheet }))
+);
+const BackupDrawer = lazy(() =>
+  import('./components/BackupDrawer').then((m) => ({ default: m.BackupDrawer }))
+);
+const AdminPage = lazy(() =>
+  import('./components/AdminPage').then((m) => ({ default: m.AdminPage }))
+);
 
 function checkIsAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -48,23 +63,46 @@ const SPINE_PALETTE = [
   { bg: '#0C162B', ink: '#DCE7F7' },
 ];
 
+const PairArchiveSkeleton = () => (
+  <div className="w-full min-h-[calc(100vh-3.5rem)] bg-[#1D1512] flex items-center justify-center p-8">
+    <div className="w-full max-w-[960px] h-[520px] rounded-md skeleton-shimmer-dark border border-[#F3EDE3]/10" />
+  </div>
+);
+
+const ShelfSkeleton = () => (
+  <div className="w-full min-h-[calc(100vh-7.5rem)] archive-rack-bg flex items-center gap-8 px-12 overflow-hidden">
+    {[0, 1, 2, 3].map((i) => (
+      <div
+        key={i}
+        className="w-[192px] aspect-[1/1.45] shrink-0 rounded-sm skeleton-shimmer-dark border border-[#F5F5F2]/10"
+      />
+    ))}
+  </div>
+);
+
 export default function App() {
-  const { authReady, isAdmin } = useAuth();
+  const { isAdmin } = useAuth();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => checkIsAdminRoute());
   const [state, setState] = useState<ArchiveState>(INITIAL_ARCHIVE_STATE);
-  const [hydrated, setHydrated] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
-  const [showIntro, setShowIntro] = useState(() => !checkIsAdminRoute());
-  const [introExiting, setIntroExiting] = useState(false);
-  const [viewSwitching, setViewSwitching] = useState(false);
   const [detailState, setDetailState] = useState<{
     seriesIndex: number;
     logId?: string;
     origin?: { x: number; y: number };
   } | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
+
+  const isAdminRef = useRef(isAdmin);
+  const lastSavedMetaRef = useRef<ArchiveState['meta']>(INITIAL_ARCHIVE_STATE.meta);
+  const lastSavedSeriesMapRef = useRef<Map<string, SeriesVolume>>(new Map());
   const metaSaveTimerRef = useRef<number | null>(null);
   const seriesSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const dirtySeriesRef = useRef<Set<string>>(new Set());
+  const dirtyMetaRef = useRef(false);
+
+  useEffect(() => {
+    isAdminRef.current = isAdmin;
+  }, [isAdmin]);
 
   // Listen for browser navigation between archive and /admin
   useEffect(() => {
@@ -84,105 +122,136 @@ export default function App() {
     }
   }, [isAdmin, backupOpen]);
 
-  // Brief unified CatLoader intro splash on first load (click to skip)
+  // Single real-time Firestore subscription (site/meta + series headers) backed by persistent local cache.
+  // Independent of isAdmin so login state changes NEVER trigger duplicate reads!
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) {
-      setShowIntro(false);
-      return;
-    }
-    const exitT = window.setTimeout(() => setIntroExiting(true), 1250);
-    const doneT = window.setTimeout(() => setShowIntro(false), 1680);
-    return () => {
-      window.clearTimeout(exitT);
-      window.clearTimeout(doneT);
-    };
-  }, []);
+    if (isAdminRoute) return;
 
-  const dismissIntro = () => {
-    if (introExiting) return;
-    setIntroExiting(true);
-    window.setTimeout(() => setShowIntro(false), 380);
-  };
+    const unsubMeta = subscribeSiteMeta((remoteMeta) => {
+      if (dirtyMetaRef.current || !remoteMeta) return;
+      setState((prev) => {
+        const nextMeta: ArchiveState['meta'] = {
+          ...INITIAL_ARCHIVE_STATE.meta,
+          ...remoteMeta,
+          activeView: prev.meta.activeView,
+          activeSeriesIndex: prev.meta.activeSeriesIndex,
+        };
+        lastSavedMetaRef.current = nextMeta;
+        return { ...prev, meta: nextMeta };
+      });
+    });
 
-  // Hydrate archive state from Firestore (public read); admin falls back to local IndexedDB if server is empty
-  useEffect(() => {
-    if (!authReady || isAdminRoute) return;
-    let alive = true;
-    (async () => {
-      const [remoteMeta, remoteSeries] = await Promise.all([
-        fetchSiteMetaFromFirestore(),
-        fetchAllSeriesFromFirestore(),
-      ]);
-      if (!alive) return;
-
-      if (remoteMeta || (remoteSeries && remoteSeries.length > 0)) {
+    const unsubSeries = subscribeSeriesHeaders((remoteSeries) => {
+      if (dirtySeriesRef.current.size > 0) return;
+      if (remoteSeries && remoteSeries.length > 0) {
+        const nextMap = new Map<string, SeriesVolume>();
+        remoteSeries.forEach((s) => nextMap.set(s.id, s));
+        lastSavedSeriesMapRef.current = nextMap;
         setState((prev) => ({
           ...prev,
-          meta: {
-            ...INITIAL_ARCHIVE_STATE.meta,
-            ...(remoteMeta ?? {}),
-            activeView: prev.meta.activeView,
-            activeSeriesIndex: prev.meta.activeSeriesIndex,
-          },
-          series: remoteSeries && remoteSeries.length > 0 ? remoteSeries : INITIAL_ARCHIVE_STATE.series,
+          series: remoteSeries,
         }));
-        setHydrated(true);
-        return;
+      } else if (isAdminRef.current) {
+        loadArchiveStateFromIDB(INITIAL_ARCHIVE_STATE).then(({ state: loaded, error }) => {
+          if (dirtySeriesRef.current.size > 0) return;
+          setState((prev) => ({
+            ...prev,
+            series: loaded.series,
+          }));
+          if (error) setStorageError(error);
+        });
       }
-
-      if (isAdmin) {
-        const { state: loaded, error } = await loadArchiveStateFromIDB(INITIAL_ARCHIVE_STATE);
-        if (!alive) return;
-        setState(loaded);
-        if (error) setStorageError(error);
-      } else {
-        setState(INITIAL_ARCHIVE_STATE);
-      }
-      setHydrated(true);
-    })();
+    });
 
     return () => {
-      alive = false;
+      unsubMeta();
+      unsubSeries();
     };
-  }, [authReady, isAdmin, isAdminRoute]);
-
-  // Persist structured archive state to IndexedDB for admin only
-  useEffect(() => {
-    if (!hydrated || !isAdmin || isAdminRoute) return;
-    saveArchiveStateToIDB(state).catch((err) => {
-      setStorageError(
-        err instanceof Error
-          ? `저장 실패 (IndexedDB): ${err.message}`
-          : 'IndexedDB에 데이터를 저장하지 못했습니다.'
-      );
-    });
-  }, [state, hydrated, isAdmin, isAdminRoute]);
+  }, [isAdminRoute]);
 
   const scheduleMetaWrite = (nextMeta: ArchiveState['meta']) => {
-    if (!isAdmin) return;
+    if (!isAdminRef.current) return;
+    dirtyMetaRef.current = true;
+    const rollbackMeta = lastSavedMetaRef.current;
     if (metaSaveTimerRef.current) {
       window.clearTimeout(metaSaveTimerRef.current);
     }
     metaSaveTimerRef.current = window.setTimeout(() => {
-      saveSiteMetaToFirestore(nextMeta).catch((err) => {
-        setStorageError(err instanceof Error ? err.message : '서버 메타 저장에 실패했습니다.');
-      });
-    }, 900);
+      metaSaveTimerRef.current = null;
+      saveSiteMetaToFirestore(nextMeta)
+        .then(() => {
+          lastSavedMetaRef.current = nextMeta;
+          dirtyMetaRef.current = false;
+        })
+        .catch((err) => {
+          dirtyMetaRef.current = false;
+          setState((prev) => ({ ...prev, meta: rollbackMeta }));
+          setStorageError(
+            err instanceof Error
+              ? `${err.message} (설정을 되돌렸습니다.)`
+              : '서버 메타 저장에 실패하여 변경 사항을 되돌렸습니다.'
+          );
+        });
+    }, 600);
   };
 
-  const scheduleSeriesWrite = (nextSeries: SeriesVolume, order: number) => {
-    if (!isAdmin) return;
+  /** Computes changed/deleted log IDs so Firestore only writes modified items. */
+  const scheduleSeriesWrite = (nextSeries: SeriesVolume, order: number, forceFullLogs = false) => {
+    if (!isAdminRef.current) return;
+    dirtySeriesRef.current.add(nextSeries.id);
+    const prevSaved = lastSavedSeriesMapRef.current.get(nextSeries.id);
+
     const prevTimer = seriesSaveTimersRef.current.get(nextSeries.id);
     if (prevTimer) {
       window.clearTimeout(prevTimer);
     }
+
     const timer = window.setTimeout(() => {
       seriesSaveTimersRef.current.delete(nextSeries.id);
-      saveSeriesToFirestore(nextSeries, order).catch((err) => {
-        setStorageError(err instanceof Error ? err.message : '서버 로그 저장에 실패했습니다.');
-      });
-    }, 1000);
+
+      let includeLogs = true;
+      let dirtyLogIds: string[] | undefined;
+      let deletedLogIds: string[] | undefined;
+
+      if (!forceFullLogs && prevSaved) {
+        const prevLogsById = new Map(prevSaved.logs.map((l) => [l.id, l]));
+        const nextIds = new Set(nextSeries.logs.map((l) => l.id));
+        dirtyLogIds = nextSeries.logs
+          .filter((l) => {
+            const old = prevLogsById.get(l.id);
+            if (!old) return true;
+            return old.updatedAt !== l.updatedAt || old.title !== l.title || old.html !== l.html || old.content !== l.content;
+          })
+          .map((l) => l.id);
+        deletedLogIds = prevSaved.logs.filter((l) => !nextIds.has(l.id)).map((l) => l.id);
+        includeLogs = dirtyLogIds.length > 0 || deletedLogIds.length > 0;
+      }
+
+      saveSeriesToFirestore(nextSeries, order, {
+        includeLogs,
+        dirtyLogIds,
+        deletedLogIds,
+      })
+        .then(() => {
+          lastSavedSeriesMapRef.current.set(nextSeries.id, nextSeries);
+          dirtySeriesRef.current.delete(nextSeries.id);
+        })
+        .catch((err) => {
+          dirtySeriesRef.current.delete(nextSeries.id);
+          if (prevSaved) {
+            setState((prev) => ({
+              ...prev,
+              series: prev.series.map((s) => (s.id === nextSeries.id ? prevSaved : s)),
+            }));
+          }
+          setStorageError(
+            err instanceof Error
+              ? `${err.message} (변경 사항을 되돌렸습니다.)`
+              : '서버 로그 저장에 실패하여 변경 사항을 되돌렸습니다.'
+          );
+        });
+    }, 650);
+
     seriesSaveTimersRef.current.set(nextSeries.id, timer);
   };
 
@@ -200,17 +269,26 @@ export default function App() {
   const isBinder = activeView === 'shelf';
   const activeSeriesIndex = state.meta.activeSeriesIndex;
 
+  // Keep mobile status bar / PWA title bar color seamlessly matched to active view
+  useEffect(() => {
+    const color = isAdminRoute || isHome ? '#F7F6F2' : isPair ? '#17110E' : '#0B0B0D';
+    let meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.setAttribute('name', 'theme-color');
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute('content', color);
+  }, [isAdminRoute, isHome, isPair]);
+
+  // Instant view switching (no artificial 320ms blocking delay)
   const setView = (view: AppView) => {
     if (view === state.meta.activeView) return;
     setDetailState(null);
-    setViewSwitching(true);
-    window.setTimeout(() => {
-      setState((prev) => ({
-        ...prev,
-        meta: { ...prev.meta, activeView: view },
-      }));
-      setViewSwitching(false);
-    }, 320);
+    setState((prev) => ({
+      ...prev,
+      meta: { ...prev.meta, activeView: view },
+    }));
   };
 
   const setActiveSeriesIndex = (index: number) => {
@@ -291,7 +369,7 @@ export default function App() {
       meta: { ...prev.meta, activeSeriesIndex: nextIdx },
       series: [...prev.series, created],
     }));
-    scheduleSeriesWrite(created, nextIdx);
+    scheduleSeriesWrite(created, nextIdx, true);
     setDetailState({
       seriesIndex: nextIdx,
       logId: created.logs[0].id,
@@ -301,15 +379,14 @@ export default function App() {
 
   const handleDeleteSeries = (id: string) => {
     if (!isAdmin) return;
+    const prevSnapshot = state.series;
     setDetailState(null);
     const pendingTimer = seriesSaveTimersRef.current.get(id);
     if (pendingTimer) {
       window.clearTimeout(pendingTimer);
       seriesSaveTimersRef.current.delete(id);
     }
-    deleteSeriesFromFirestore(id).catch((err) => {
-      setStorageError(err instanceof Error ? err.message : '서버 작품 삭제에 실패했습니다.');
-    });
+    dirtySeriesRef.current.delete(id);
     setState((prev) => {
       const remaining = prev.series.filter((s) => s.id !== id);
       return {
@@ -321,6 +398,18 @@ export default function App() {
         },
       };
     });
+    deleteSeriesFromFirestore(id)
+      .then(() => {
+        lastSavedSeriesMapRef.current.delete(id);
+      })
+      .catch((err) => {
+        setState((prev) => ({ ...prev, series: prevSnapshot }));
+        setStorageError(
+          err instanceof Error
+            ? `${err.message} (작품을 되돌렸습니다.)`
+            : '서버 작품 삭제에 실패하여 되돌렸습니다.'
+        );
+      });
   };
 
   const goToAdmin = () => {
@@ -331,7 +420,6 @@ export default function App() {
     }
     setDetailState(null);
     setIsAdminRoute(true);
-    setShowIntro(false);
   };
 
   const goBackToArchive = () => {
@@ -356,11 +444,24 @@ export default function App() {
       }
     }
     setIsAdminRoute(false);
-    setShowIntro(false);
   };
 
   if (isAdminRoute) {
-    return <AdminPage onBackToArchive={goBackToArchive} />;
+    return (
+      <>
+        <PWAUpdater />
+        <OfflineIndicator />
+        <Suspense
+          fallback={
+            <div className="min-h-dvh bg-[#F7F6F2] flex items-center justify-center">
+              <CatLoader variant="inline" size="sm" label="loading..." inkColor="#1E3A8A" />
+            </div>
+          }
+        >
+          <AdminPage onBackToArchive={goBackToArchive} />
+        </Suspense>
+      </>
+    );
   }
 
   const openedSeries =
@@ -368,7 +469,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen relative flex flex-col ${
+      className={`min-h-dvh max-w-full overflow-x-clip relative flex flex-col ${
         isHome
           ? 'bg-[#F7F6F2] text-[#1E3A8A]'
           : isPair
@@ -376,6 +477,9 @@ export default function App() {
             : 'archive-rack-bg text-[#F5F5F2]'
       }`}
     >
+      <PWAUpdater />
+      <OfflineIndicator />
+
       {/* Hidden SVG filter definitions for Paper Grain & Ink-Blot Mask Reveal */}
       <svg className="sr-only" aria-hidden="true" width="0" height="0">
         <defs>
@@ -408,23 +512,12 @@ export default function App() {
         </defs>
       </svg>
 
-      {/* Global calm pointer water-ripple feedback */}
+      {/* Lightweight 30fps on-demand pointer water-ripple feedback */}
       <WaterRipple tone={isHome ? 'light' : 'dark'} />
-
-      {/* Unified Global Running Blue Cat Loader (Initial Entry + Tab Transitions) */}
-      {showIntro && (
-        <CatLoader
-          variant="fullscreen"
-          label="loading..."
-          exiting={introExiting}
-          onClick={dismissIntro}
-        />
-      )}
-      {viewSwitching && <CatLoader variant="overlay" label="loading..." />}
 
       {/* Top Editorial Navigation Bar tailored per view: Paper (MAIN) / Dark Desk (PAIR) / Obsidian (LOG) */}
       <header
-        className={`z-30 px-5 sm:px-8 lg:px-14 h-12 sm:h-14 flex items-center justify-between gap-4 sm:gap-6 ${
+        className={`safe-header z-30 min-h-[52px] sm:h-14 flex items-center justify-between gap-2 sm:gap-6 ${
           isHome
             ? 'relative bg-[#F7F6F2]/94 border-b border-[#1E3A8A]/14'
             : isPair
@@ -432,16 +525,16 @@ export default function App() {
               : 'relative bg-[#0B0B0D] border-b border-[#F5F5F2]/14'
         }`}
       >
-        <div className="flex items-center gap-5 sm:gap-8 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-8 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setView('home')}
-            className={`whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            className={`min-h-[44px] sm:min-h-0 inline-flex items-center whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               isHome
-                ? 'font-playfair italic font-semibold text-[21px] sm:text-[23px] tracking-[0.03em] text-[#1E3A8A] hover:text-[#1D4ED8]'
+                ? 'font-playfair italic font-semibold text-[18px] sm:text-[23px] tracking-[0.03em] text-[#1E3A8A] hover:text-[#1D4ED8]'
                 : isPair
-                  ? 'font-playfair italic font-semibold text-[20px] sm:text-[22px] tracking-[0.04em] text-[#F5EFE7] hover:text-[#D5B286]'
-                  : 'font-editorial text-2xl font-medium tracking-tight text-[#F8F7F1] hover:text-white'
+                  ? 'font-playfair italic font-semibold text-[17px] sm:text-[22px] tracking-[0.04em] text-[#F5EFE7] hover:text-[#D5B286]'
+                  : 'font-editorial text-xl sm:text-2xl font-medium tracking-tight text-[#F8F7F1] hover:text-white'
             }`}
           >
             {state.meta.siteTitle}
@@ -450,7 +543,7 @@ export default function App() {
           {(isHome || isPair) && (
             <nav
               aria-label="메인 메뉴"
-              className="flex items-center gap-4 sm:gap-6 px-1 overflow-x-auto"
+              className="no-scrollbar flex items-center gap-1 sm:gap-6 px-0.5 sm:px-1 min-w-0 overflow-x-auto"
             >
               {(
                 [
@@ -465,7 +558,7 @@ export default function App() {
                     key={view}
                     type="button"
                     onClick={() => setView(view)}
-                    className={`relative py-0.5 font-ibm-mono text-[10px] sm:text-[10.5px] font-medium tracking-[0.16em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    className={`relative min-h-[44px] sm:min-h-0 px-1.5 sm:px-0 py-0.5 inline-flex items-center font-ibm-mono text-[10px] sm:text-[10.5px] font-medium tracking-[0.12em] sm:tracking-[0.16em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       isHome
                         ? isAct
                           ? 'text-[#1E3A8A] border-b border-[#1D4ED8]'
@@ -475,7 +568,10 @@ export default function App() {
                           : 'text-[#F3EDE3]/60 hover:text-[#F5EFE7]'
                     }`}
                   >
-                    {label}
+                    <span className="sm:hidden">
+                      {view === 'home' ? 'MAIN' : view === 'profiles' ? 'PAIR' : 'LOG'}
+                    </span>
+                    <span className="hidden sm:inline">{label}</span>
                   </button>
                 );
               })}
@@ -483,9 +579,12 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex items-center gap-4 sm:gap-6 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-4 shrink-0">
           {isBinder && (
-            <nav aria-label="메인 메뉴" className="flex items-center gap-4 sm:gap-7 overflow-x-auto">
+            <nav
+              aria-label="메인 메뉴"
+              className="no-scrollbar flex items-center gap-1 sm:gap-7 overflow-x-auto"
+            >
               {(
                 [
                   ['home', 'MAIN'],
@@ -499,17 +598,20 @@ export default function App() {
                     key={view}
                     type="button"
                     onClick={() => setView(view)}
-                    className={`relative py-1 text-[11px] sm:text-xs font-bold tracking-[0.06em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    className={`relative min-h-[44px] sm:min-h-0 px-1.5 sm:px-0 py-1 inline-flex items-center text-[10.5px] sm:text-xs font-bold tracking-[0.06em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       isAct
                         ? 'text-white'
                         : 'text-[#F8F7F1]/75 hover:text-white'
                     }`}
                   >
-                    {label}
+                    <span className="sm:hidden">
+                      {view === 'home' ? 'MAIN' : view === 'profiles' ? 'PAIR' : 'LOG'}
+                    </span>
+                    <span className="hidden sm:inline">{label}</span>
                     {isAct && (
                       <span
                         aria-hidden="true"
-                        className="absolute left-0 right-0 -bottom-0.5 h-[2px] bg-[#F8F7F1]"
+                        className="absolute left-0 right-0 bottom-1.5 sm:-bottom-0.5 h-[2px] bg-[#F8F7F1]"
                       />
                     )}
                   </button>
@@ -518,14 +620,17 @@ export default function App() {
             </nav>
           )}
 
+          {/* In-app PWA install trigger (auto-hidden when already installed) */}
+          <PWAInstallButton tone={isHome ? 'light' : 'dark'} />
+
           {/* Unobtrusive admin login / console trigger */}
           <button
             type="button"
             onClick={goToAdmin}
             title={isAdmin ? '관리자 콘솔 (/admin)' : '관리자 로그인 (/admin)'}
             aria-label={isAdmin ? '관리자 콘솔 열기' : '관리자 로그인'}
-            className={`inline-flex items-center gap-1 p-1.5 cursor-pointer transition-opacity ${
-              isAdmin ? 'opacity-75 hover:opacity-100' : 'opacity-30 hover:opacity-90'
+            className={`inline-flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-1.5 cursor-pointer transition-opacity ${
+              isAdmin ? 'opacity-75 hover:opacity-100' : 'opacity-35 hover:opacity-90'
             } ${
               isHome
                 ? 'text-[#1E3A8A]'
@@ -552,7 +657,11 @@ export default function App() {
       <div className="relative z-10 flex-1">
         {activeView === 'home' && <BlueprintPairArchive />}
 
-        {activeView === 'profiles' && <PairArchiveWorkspace />}
+        {activeView === 'profiles' && (
+          <Suspense fallback={<PairArchiveSkeleton />}>
+            <PairArchiveWorkspace />
+          </Suspense>
+        )}
 
         {activeView === 'shelf' && (
           <div className="flex flex-col lg:h-[calc(100vh-3.5rem)]">
@@ -562,54 +671,62 @@ export default function App() {
                 DEEP-SEA FILING RACK · {state.series.length} FILES
               </span>
               <div className="ml-auto w-full sm:w-auto">
-                <SearchBar
-                  variant="dark"
-                  series={state.series}
-                  onJumpSeries={(idx) => setActiveSeriesIndex(idx)}
-                  onOpenSeries={(idx, logId) =>
-                    handleOpenSeries(idx, { x: window.innerWidth / 2, y: window.innerHeight / 2 }, logId)
+                <Suspense
+                  fallback={
+                    <div className="h-8 w-44 rounded-sm skeleton-shimmer-dark" aria-hidden="true" />
                   }
-                />
+                >
+                  <SearchBar
+                    variant="dark"
+                    series={state.series}
+                    onJumpSeries={(idx) => setActiveSeriesIndex(idx)}
+                    onOpenSeries={(idx, logId) =>
+                      handleOpenSeries(idx, { x: window.innerWidth / 2, y: window.innerHeight / 2 }, logId)
+                    }
+                  />
+                </Suspense>
               </div>
             </div>
 
             {/* Full-Height Vertical Overlapping File Folder Repository */}
-            <BinderDiary
-              series={state.series}
-              activeIndex={activeSeriesIndex}
-              onChangeActive={setActiveSeriesIndex}
-              onOpenSeries={(idx, origin) => handleOpenSeries(idx, origin)}
-              onUpdateSeries={handleUpdateSeries}
-              onAddSeries={handleAddSeries}
-              canEdit={isAdmin}
-            />
+            <Suspense fallback={<ShelfSkeleton />}>
+              <BinderDiary
+                series={state.series}
+                activeIndex={activeSeriesIndex}
+                onChangeActive={setActiveSeriesIndex}
+                onOpenSeries={(idx, origin) => handleOpenSeries(idx, origin)}
+                onUpdateSeries={handleUpdateSeries}
+                onAddSeries={handleAddSeries}
+                canEdit={isAdmin}
+              />
+            </Suspense>
           </div>
         )}
       </div>
 
       {/* Quiet borderless footer (hidden on full-viewport MAIN, PAIR ARCHIVE & desktop LOG ARCHIVE) */}
-      <footer className={`relative z-10 px-4 sm:px-8 py-4 ${(isHome || isPair) ? 'mt-0 hidden' : 'mt-0 lg:hidden bg-[#0B0B0D] border-t border-[#F5F5F2]/14'}`}>
+      <footer className={`relative z-10 px-4 sm:px-8 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${(isHome || isPair) ? 'mt-0 hidden' : 'mt-0 lg:hidden bg-[#0B0B0D] border-t border-[#F5F5F2]/14'}`}>
         <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[11px] text-[#F8F7F1]/82">
           <span>Bianco Archive · 개인 팬덤 · 웹소설 로그 아카이브</span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4">
             <button
               type="button"
               onClick={() => setView('home')}
-              className="hover:underline cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 px-1 inline-flex items-center hover:underline cursor-pointer"
             >
               MAIN
             </button>
             <button
               type="button"
               onClick={() => setView('profiles')}
-              className="hover:underline cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 px-1 inline-flex items-center hover:underline cursor-pointer"
             >
               PAIR ARCHIVE
             </button>
             <button
               type="button"
               onClick={() => setView('shelf')}
-              className="hover:underline cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 px-1 inline-flex items-center hover:underline cursor-pointer"
             >
               LOG ARCHIVE
             </button>
@@ -617,7 +734,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setBackupOpen(true)}
-                className="hover:underline cursor-pointer"
+                className="min-h-[44px] sm:min-h-0 px-1 inline-flex items-center hover:underline cursor-pointer"
               >
                 백업 · 복원
               </button>
@@ -630,14 +747,14 @@ export default function App() {
       {storageError && (
         <div
           role="alert"
-          className="fixed bottom-4 right-4 z-[100] max-w-md bg-[#2A1014] border border-[#F87171] text-[#FEE2E2] px-4 py-3 text-xs flex items-start gap-2.5 shadow-lg"
+          className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] left-[max(1rem,env(safe-area-inset-left))] sm:left-auto z-[100] sm:max-w-md bg-[#2A1014] border border-[#F87171] text-[#FEE2E2] px-4 py-3 text-xs flex items-start gap-2.5 shadow-lg"
         >
           <AlertCircle className="w-4 h-4 text-[#FCA5A5] shrink-0 mt-0.5" />
           <span className="flex-1 leading-relaxed">{storageError}</span>
           <button
             type="button"
             onClick={() => setStorageError(null)}
-            className="cursor-pointer text-[#FEE2E2]/80 hover:text-white"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -mr-2 -my-2 sm:m-0 flex items-center justify-center cursor-pointer text-[#FEE2E2]/80 hover:text-white"
             aria-label="오류 알림 닫기"
           >
             <X className="w-3.5 h-3.5" />
@@ -645,60 +762,76 @@ export default function App() {
         </div>
       )}
 
-      {/* Series Detail & Multi-Log Sheet with SVG ink-blot reveal */}
+      {/* Lazy-loaded Series Detail & Multi-Log Sheet */}
       {openedSeries && (
-        <SeriesDetailSheet
-          series={openedSeries}
-          initialLogId={detailState?.logId}
-          revealOrigin={detailState?.origin}
-          logSortMode={state.meta.logSortMode ?? 'volume-date'}
-          onChangeLogSortMode={(mode: LogSortMode) =>
-            setState((prev) => {
-              const nextMeta = { ...prev.meta, logSortMode: mode };
-              if (isAdmin) scheduleMetaWrite(nextMeta);
-              return { ...prev, meta: nextMeta };
-            })
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-40 bg-[#040507]/85 flex items-center justify-center p-6">
+              <div className="w-full max-w-[1280px] h-[80vh] skeleton-shimmer-dark border border-[#F5F5F2]/15" />
+            </div>
           }
-          onNotifyError={(msg) => setStorageError(msg)}
-          onClose={() => setDetailState(null)}
-          onUpdateSeries={handleUpdateSeries}
-          onDeleteSeries={handleDeleteSeries}
-          canEdit={isAdmin}
-        />
+        >
+          <SeriesDetailSheet
+            series={openedSeries}
+            initialLogId={detailState?.logId}
+            revealOrigin={detailState?.origin}
+            logSortMode={state.meta.logSortMode ?? 'volume-date'}
+            onChangeLogSortMode={(mode: LogSortMode) =>
+              setState((prev) => {
+                const nextMeta = { ...prev.meta, logSortMode: mode };
+                if (isAdmin) scheduleMetaWrite(nextMeta);
+                return { ...prev, meta: nextMeta };
+              })
+            }
+            onNotifyError={(msg) => setStorageError(msg)}
+            onClose={() => setDetailState(null)}
+            onUpdateSeries={handleUpdateSeries}
+            onDeleteSeries={handleDeleteSeries}
+            canEdit={isAdmin}
+          />
+        </Suspense>
       )}
 
-      {/* Wallpaper & Full Backup Drawer (admin only) */}
+      {/* Lazy-loaded Wallpaper & Full Backup Drawer (admin only) */}
       {isAdmin && backupOpen && (
-        <BackupDrawer
-          state={state}
-          onClose={() => setBackupOpen(false)}
-          onUpdateWallpaper={(wallpaper) =>
-            setState((prev) => {
-              const nextMeta = { ...prev.meta, wallpaper };
-              scheduleMetaWrite(nextMeta);
-              return { ...prev, meta: nextMeta };
-            })
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center">
+              <CatLoader variant="inline" size="sm" label="loading..." inkColor="#F5F5F2" />
+            </div>
           }
-          onUpdateScrim={(wallpaperScrim) =>
-            setState((prev) => {
-              const nextMeta = { ...prev.meta, wallpaperScrim };
-              scheduleMetaWrite(nextMeta);
-              return { ...prev, meta: nextMeta };
-            })
-          }
-          onRestoreState={(nextState) => {
-            setState(nextState);
-            setDetailState(null);
-            scheduleMetaWrite(nextState.meta);
-            nextState.series.forEach((s, idx) => scheduleSeriesWrite(s, idx));
-          }}
-          onResetDemo={() => {
-            setState(INITIAL_ARCHIVE_STATE);
-            setDetailState(null);
-            scheduleMetaWrite(INITIAL_ARCHIVE_STATE.meta);
-            INITIAL_ARCHIVE_STATE.series.forEach((s, idx) => scheduleSeriesWrite(s, idx));
-          }}
-        />
+        >
+          <BackupDrawer
+            state={state}
+            onClose={() => setBackupOpen(false)}
+            onUpdateWallpaper={(wallpaper) =>
+              setState((prev) => {
+                const nextMeta = { ...prev.meta, wallpaper };
+                scheduleMetaWrite(nextMeta);
+                return { ...prev, meta: nextMeta };
+              })
+            }
+            onUpdateScrim={(wallpaperScrim) =>
+              setState((prev) => {
+                const nextMeta = { ...prev.meta, wallpaperScrim };
+                scheduleMetaWrite(nextMeta);
+                return { ...prev, meta: nextMeta };
+              })
+            }
+            onRestoreState={(nextState) => {
+              setState(nextState);
+              setDetailState(null);
+              scheduleMetaWrite(nextState.meta);
+              nextState.series.forEach((s, idx) => scheduleSeriesWrite(s, idx, true));
+            }}
+            onResetDemo={() => {
+              setState(INITIAL_ARCHIVE_STATE);
+              setDetailState(null);
+              scheduleMetaWrite(INITIAL_ARCHIVE_STATE.meta);
+              INITIAL_ARCHIVE_STATE.series.forEach((s, idx) => scheduleSeriesWrite(s, idx, true));
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

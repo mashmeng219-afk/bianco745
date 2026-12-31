@@ -16,6 +16,28 @@ import {
 } from '../data/pairs';
 import { LineArtMode, readUploadedFileAsDataUrl } from '../utils/lineArtProcessor';
 import { CatLoader } from './CatLoader';
+import { useResolvedFsMedia } from '../hooks/useLazyMediaUrl';
+
+const ObjectThumb: React.FC<{ src: string }> = ({ src }) => {
+  const url = useResolvedFsMedia(src, 'thumb');
+  if (!url) {
+    return (
+      <span
+        aria-hidden="true"
+        className="w-6 h-6 shrink-0 border border-black/10 skeleton-shimmer-light block"
+      />
+    );
+  }
+  return (
+    <img
+      src={url}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      className="w-6 h-6 object-contain bg-[#F7F6F2] shrink-0 border border-black/10"
+    />
+  );
+};
 
 interface ObjectStudioDrawerProps {
   open: boolean;
@@ -306,11 +328,7 @@ export const ObjectStudioDrawer: React.FC<ObjectStudioDrawerProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <img
-                      src={obj.src}
-                      alt=""
-                      className="w-6 h-6 object-contain bg-[#F7F6F2] shrink-0 border border-black/10"
-                    />
+                    <ObjectThumb src={obj.src} />
                     <span className="truncate text-[11px] font-medium">{obj.name}</span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">

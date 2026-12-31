@@ -198,8 +198,7 @@ export async function processImageToLineArt(
 
   let resultUrl = src;
   try {
-    const webp = canvas.toDataURL('image/webp', 0.88);
-    resultUrl = webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png');
+    resultUrl = canvas.toDataURL('image/png');
   } catch {
     resultUrl = src;
   }
@@ -213,13 +212,9 @@ export async function processImageToLineArt(
 }
 
 /**
- * Compresses a user-uploaded File to a WebP Data URL (long edge <= 1600px)
- * while preserving alpha transparency (GIF/SVG kept as-is).
+ * Compresses a user-uploaded File to a reasonably sized Data URL before storing in localStorage.
  */
-export function readUploadedFileAsDataUrl(file: File, maxDimension = 1200, quality = 0.84): Promise<string> {
-  const safeMax = Math.min(Math.max(1, maxDimension), 1600);
-  const safeQuality = Math.min(Math.max(0.4, quality), 0.92);
-
+export function readUploadedFileAsDataUrl(file: File, maxDimension = 960, quality = 0.85): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('파일을 읽지 못했습니다.'));
@@ -229,16 +224,12 @@ export function readUploadedFileAsDataUrl(file: File, maxDimension = 1200, quali
         reject(new Error('이미지 데이터가 비어 있습니다.'));
         return;
       }
-      if (file.type === 'image/gif' || file.type === 'image/svg+xml') {
-        resolve(raw);
-        return;
-      }
       const img = new Image();
       img.onerror = () => resolve(raw);
       img.onload = () => {
         const w = img.naturalWidth || 1;
         const h = img.naturalHeight || 1;
-        const scale = Math.min(1, safeMax / Math.max(w, h));
+        const scale = Math.min(1, maxDimension / Math.max(w, h));
         const tw = Math.max(1, Math.round(w * scale));
         const th = Math.max(1, Math.round(h * scale));
         const canvas = document.createElement('canvas');
@@ -250,28 +241,9 @@ export function readUploadedFileAsDataUrl(file: File, maxDimension = 1200, quali
           return;
         }
         ctx.drawImage(img, 0, 0, tw, th);
-        const mightHaveAlpha =
-          file.type === 'image/png' ||
-          file.type === 'image/webp' ||
-          file.type === 'image/avif' ||
-          /\.(png|webp|avif)$/i.test(file.name);
+        const isPng = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
         try {
-          const qualities = [safeQuality, 0.72, 0.62, 0.52].filter(
-            (q, i, arr) => q <= safeQuality && arr.indexOf(q) === i
-          );
-          let encoded = '';
-          for (const q of qualities) {
-            const webp = canvas.toDataURL('image/webp', q);
-            if (!webp.startsWith('data:image/webp')) {
-              resolve(mightHaveAlpha ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', safeQuality));
-              return;
-            }
-            encoded = webp;
-            if (webp.length <= 680_000) {
-              break;
-            }
-          }
-          resolve(encoded || raw);
+          resolve(isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', quality));
         } catch {
           resolve(raw);
         }

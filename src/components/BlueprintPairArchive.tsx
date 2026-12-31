@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Gamepad2, Minus, Square, X } from 'lucide-react';
 import {
   ASSET_CANDLE_PHOTO,
@@ -12,37 +12,47 @@ import {
   loadBlueprintPairs,
 } from '../data/pairs';
 import { StageCanvas } from './StageCanvas';
-import { ObjectStudioDrawer } from './ObjectStudioDrawer';
-import { LetterIntroModal } from './LetterIntroModal';
 import { CatLoader } from './CatLoader';
-import { StarJourneyGame } from '../minigame/StarJourneyGame';
 import { useAuth } from '../firebase/authContext';
 import {
   deleteBlueprintPairFromFirestore,
-  fetchBlueprintPairsFromFirestore,
   saveBlueprintPairToFirestore,
+  subscribeBlueprintPairs,
 } from '../firebase/archiveRepo';
+
+const ObjectStudioDrawer = lazy(() =>
+  import('./ObjectStudioDrawer').then((m) => ({ default: m.ObjectStudioDrawer }))
+);
+const LetterIntroModal = lazy(() =>
+  import('./LetterIntroModal').then((m) => ({ default: m.LetterIntroModal }))
+);
+const StarJourneyGame = lazy(() =>
+  import('../minigame/StarJourneyGame').then((m) => ({ default: m.StarJourneyGame }))
+);
 
 export const BlueprintPairArchive: React.FC = () => {
   const { isAdmin } = useAuth();
   const [pairs, setPairs] = useState<BlueprintPairItem[]>(() => INITIAL_BLUEPRINT_PAIRS);
-  const [remoteLoaded, setRemoteLoaded] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [slideDirection, setSlideDirection] = useState<'next' | 'prev' | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [letterOpen, setLetterOpen] = useState(false);
   const [miniGameOpen, setMiniGameOpen] = useState(false);
-  const [pairSwitching, setPairSwitching] = useState(false);
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [toastSaved, setToastSaved] = useState<string | null>(null);
 
-  const hydratedRef = useRef(false);
+  const isAdminRef = useRef(isAdmin);
+  const pairsRef = useRef(pairs);
+  const lastSavedByIdRef = useRef<Map<string, BlueprintPairItem>>(new Map());
+  const dirtyIdsRef = useRef<Set<string>>(new Set());
   const cloudSyncTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const slideTimerRef = useRef<number | null>(null);
-  const dirtyPairIdsRef = useRef<Set<string>>(new Set());
-  const pairsRef = useRef<BlueprintPairItem[]>(pairs);
+
+  useEffect(() => {
+    isAdminRef.current = isAdmin;
+  }, [isAdmin]);
 
   useEffect(() => {
     pairsRef.current = pairs;
@@ -54,7 +64,7 @@ export const BlueprintPairArchive: React.FC = () => {
   const showToast = useCallback((message: string) => {
     setToastSaved(message);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastSaved(null), 1900);
+    toastTimerRef.current = window.setTimeout(() => setToastSaved(null), 1600);
   }, []);
 
   // Force studio closed if user is not verified admin
@@ -65,14 +75,13 @@ export const BlueprintPairArchive: React.FC = () => {
     }
   }, [isAdmin, studioOpen]);
 
-  // Public load from Firestore (guests & admin see server truth; fallback to local only for admin if empty)
+  // Single real-time subscription backed by Firestore local cache (zero duplicate reads on login)
   useEffect(() => {
-    let alive = true;
-    fetchBlueprintPairsFromFirestore()
-      .then((remote) => {
-        if (!alive) return;
+    const unsubscribe = subscribeBlueprintPairs(
+      (remote) => {
+        if (dirtyIdsRef.current.size > 0) return;
         if (remote && remote.length > 0) {
-          setPairs([
+          const normalized = [
             {
               ...remote[0],
               subtitle:
@@ -80,66 +89,81 @@ export const BlueprintPairArchive: React.FC = () => {
                   ? 'Crack Logs & Pair'
                   : remote[0].subtitle,
             },
-          ]);
-        } else if (isAdmin) {
-          setPairs(loadBlueprintPairs());
+          ];
+          setPairs(normalized);
+          const nextMap = new Map<string, BlueprintPairItem>();
+          normalized.forEach((p) => nextMap.set(p.id, p));
+          lastSavedByIdRef.current = nextMap;
+        } else if (isAdminRef.current) {
+          const local = loadBlueprintPairs();
+          setPairs(local);
+          const nextMap = new Map<string, BlueprintPairItem>();
+          local.forEach((p) => nextMap.set(p.id, p));
+          lastSavedByIdRef.current = nextMap;
         } else {
           setPairs(INITIAL_BLUEPRINT_PAIRS);
         }
-        setRemoteLoaded(true);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setPairs(isAdmin ? loadBlueprintPairs() : INITIAL_BLUEPRINT_PAIRS);
-        setRemoteLoaded(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [isAdmin]);
+      },
+      () => {
+        if (dirtyIdsRef.current.size > 0) return;
+        if (isAdminRef.current) {
+          setPairs(loadBlueprintPairs());
+        }
+      }
+    );
+    return () => unsubscribe();
+  }, []);
 
-  // Auto-save ONLY modified pairs directly to Firestore for verified admin (never localStorage)
-  useEffect(() => {
-    if (!remoteLoaded) return;
-    if (!hydratedRef.current) {
-      hydratedRef.current = true;
-      return;
-    }
-    if (!isAdmin) return;
-    if (dirtyPairIdsRef.current.size === 0) return;
+  // Flush ONLY dirty items to Firestore with rollback on failure
+  const flushDirtyPairs = useCallback(() => {
+    if (!isAdminRef.current || dirtyIdsRef.current.size === 0) return;
+    const idsToSave = Array.from(dirtyIdsRef.current);
+    dirtyIdsRef.current.clear();
 
-    if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
-    cloudSyncTimerRef.current = window.setTimeout(() => {
-      cloudSyncTimerRef.current = null;
-      const pendingIds = Array.from(dirtyPairIdsRef.current);
-      dirtyPairIdsRef.current.clear();
-      if (pendingIds.length === 0) return;
+    const currentPairs = pairsRef.current;
+    idsToSave.forEach((id) => {
+      const idx = currentPairs.findIndex((p) => p.id === id);
+      if (idx < 0) return;
+      const target = currentPairs[idx];
+      const rollback = lastSavedByIdRef.current.get(id);
 
-      const currentPairs = pairsRef.current;
-      const tasks = pendingIds
-        .map((id) => {
-          const idx = currentPairs.findIndex((p) => p.id === id);
-          if (idx === -1) return null;
-          return saveBlueprintPairToFirestore(currentPairs[idx], idx);
-        })
-        .filter((t): t is Promise<void> => t !== null);
-
-      if (tasks.length === 0) return;
-
-      Promise.all(tasks)
-        .then(() => {
-          setStorageError(null);
-          showToast('서버에 저장됨');
+      saveBlueprintPairToFirestore(target, idx)
+        .then((saved) => {
+          lastSavedByIdRef.current.set(id, saved);
+          // Replace any newly uploaded data:image URL with compact fsmedia ref without extra save
+          setPairs((prev) =>
+            prev.map((item) => {
+              if (item.id !== id) return item;
+              if (item.updatedAt !== target.updatedAt) return item;
+              return saved;
+            })
+          );
         })
         .catch((err) => {
+          if (rollback) {
+            setPairs((prev) => prev.map((item) => (item.id === id ? rollback : item)));
+          }
           setStorageError(
             err instanceof Error
-              ? `서버 저장 실패: ${err.message}`
-              : '서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+              ? `저장 실패: ${err.message} (변경 사항을 되돌렸습니다.)`
+              : '서버 저장에 실패하여 변경 사항을 되돌렸습니다.'
           );
         });
-    }, 700);
-  }, [pairs, isAdmin, remoteLoaded, showToast]);
+    });
+  }, []);
+
+  const markPairDirty = useCallback(
+    (id: string) => {
+      if (!isAdminRef.current) return;
+      dirtyIdsRef.current.add(id);
+      if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        cloudSyncTimerRef.current = null;
+        flushDirtyPairs();
+      }, 600);
+    },
+    [flushDirtyPairs]
+  );
 
   // Clear pending timers on unmount
   useEffect(() => {
@@ -150,19 +174,16 @@ export const BlueprintPairArchive: React.FC = () => {
     };
   }, []);
 
+  // Instant slide transition (no artificial 280ms blocking delay)
   const handleChangeIndex = useCallback(
     (nextIdx: number, dir: 'next' | 'prev') => {
       if (pairs.length <= 1) return;
       const wrapped = ((nextIdx % pairs.length) + pairs.length) % pairs.length;
-      setPairSwitching(true);
       if (slideTimerRef.current !== null) window.clearTimeout(slideTimerRef.current);
-      slideTimerRef.current = window.setTimeout(() => {
-        setSlideDirection(dir);
-        setActiveIndex(wrapped);
-        setSelectedObjectId(null);
-        setPairSwitching(false);
-        slideTimerRef.current = window.setTimeout(() => setSlideDirection(null), 420);
-      }, 280);
+      setSlideDirection(dir);
+      setActiveIndex(wrapped);
+      setSelectedObjectId(null);
+      slideTimerRef.current = window.setTimeout(() => setSlideDirection(null), 420);
     },
     [pairs.length]
   );
@@ -203,54 +224,50 @@ export const BlueprintPairArchive: React.FC = () => {
 
   const handleUpdatePair = useCallback(
     (patch: Partial<BlueprintPairItem>) => {
-      const targetId = pairsRef.current[safeIndex]?.id;
-      if (targetId) dirtyPairIdsRef.current.add(targetId);
       setPairs((prev) =>
-        prev.map((item, idx) =>
-          idx === safeIndex ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item
-        )
+        prev.map((item, idx) => {
+          if (idx !== safeIndex) return item;
+          markPairDirty(item.id);
+          return { ...item, ...patch, updatedAt: new Date().toISOString() };
+        })
       );
     },
-    [safeIndex]
+    [safeIndex, markPairDirty]
   );
 
   const handleAddObjects = useCallback(
     (newObjects: StageObjectItem[]) => {
-      const targetId = pairsRef.current[safeIndex]?.id;
-      if (targetId) dirtyPairIdsRef.current.add(targetId);
       setPairs((prev) =>
-        prev.map((item, idx) =>
-          idx === safeIndex
-            ? {
-                ...item,
-                objects: [...item.objects, ...newObjects],
-                updatedAt: new Date().toISOString(),
-              }
-            : item
-        )
+        prev.map((item, idx) => {
+          if (idx !== safeIndex) return item;
+          markPairDirty(item.id);
+          return {
+            ...item,
+            objects: [...item.objects, ...newObjects],
+            updatedAt: new Date().toISOString(),
+          };
+        })
       );
       showToast(`${newObjects.length}개 오브젝트 추가됨`);
     },
-    [safeIndex, showToast]
+    [safeIndex, markPairDirty, showToast]
   );
 
   const handleUpdateObject = useCallback(
     (id: string, patch: Partial<StageObjectItem>) => {
-      const targetId = pairsRef.current[safeIndex]?.id;
-      if (targetId) dirtyPairIdsRef.current.add(targetId);
       setPairs((prev) =>
-        prev.map((item, idx) =>
-          idx === safeIndex
-            ? {
-                ...item,
-                objects: item.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)),
-                updatedAt: new Date().toISOString(),
-              }
-            : item
-        )
+        prev.map((item, idx) => {
+          if (idx !== safeIndex) return item;
+          markPairDirty(item.id);
+          return {
+            ...item,
+            objects: item.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+            updatedAt: new Date().toISOString(),
+          };
+        })
       );
     },
-    [safeIndex]
+    [safeIndex, markPairDirty]
   );
 
   const handleMoveObject = useCallback(
@@ -262,23 +279,21 @@ export const BlueprintPairArchive: React.FC = () => {
 
   const handleDeleteObject = useCallback(
     (id: string) => {
-      const targetId = pairsRef.current[safeIndex]?.id;
-      if (targetId) dirtyPairIdsRef.current.add(targetId);
       setPairs((prev) =>
-        prev.map((item, idx) =>
-          idx === safeIndex
-            ? {
-                ...item,
-                objects: item.objects.filter((o) => o.id !== id),
-                updatedAt: new Date().toISOString(),
-              }
-            : item
-        )
+        prev.map((item, idx) => {
+          if (idx !== safeIndex) return item;
+          markPairDirty(item.id);
+          return {
+            ...item,
+            objects: item.objects.filter((o) => o.id !== id),
+            updatedAt: new Date().toISOString(),
+          };
+        })
       );
       if (selectedObjectId === id) setSelectedObjectId(null);
       showToast('오브젝트 삭제됨');
     },
-    [safeIndex, selectedObjectId, showToast]
+    [safeIndex, selectedObjectId, markPairDirty, showToast]
   );
 
   const handleAddPair = useCallback(() => {
@@ -289,11 +304,13 @@ export const BlueprintPairArchive: React.FC = () => {
       edition: `PLATE ${num} · ${new Date().getFullYear()}`,
       title: 'Bianco',
       subtitle: 'Untitled Blueprint Study',
-      dateLabel: new Date().toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      }).toUpperCase(),
+      dateLabel: new Date()
+        .toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+        .toUpperCase(),
       inkColor: '#1E3A8A',
       stampColor: '#9E2A2B',
       stampText: 'ARCHIVE',
@@ -339,28 +356,34 @@ export const BlueprintPairArchive: React.FC = () => {
     };
 
     const nextIdx = pairs.length;
-    dirtyPairIdsRef.current.add(created.id);
     setPairs((prev) => [...prev, created]);
     setActiveIndex(nextIdx);
     setSelectedObjectId(created.objects[0]?.id ?? null);
+    markPairDirty(created.id);
     showToast(`PAIR ${num} 생성됨`);
-  }, [pairs.length, showToast]);
+  }, [pairs.length, markPairDirty, showToast]);
 
   const handleDeletePair = useCallback(
     (id: string) => {
       if (!isAdmin || pairs.length <= 1) return;
-      dirtyPairIdsRef.current.delete(id);
+      const snapshot = pairs;
       const nextPairs = pairs.filter((p) => p.id !== id);
+      dirtyIdsRef.current.delete(id);
       setPairs(nextPairs);
       setActiveIndex((prev) => Math.max(0, Math.min(prev, nextPairs.length - 1)));
       setSelectedObjectId(null);
-      deleteBlueprintPairFromFirestore(id).catch((err) => {
-        setStorageError(
-          err instanceof Error
-            ? `서버 삭제 실패: ${err.message}`
-            : '서버에서 슬라이드를 삭제하지 못했습니다.'
-        );
-      });
+      deleteBlueprintPairFromFirestore(id)
+        .then(() => {
+          lastSavedByIdRef.current.delete(id);
+        })
+        .catch((err) => {
+          setPairs(snapshot);
+          setStorageError(
+            err instanceof Error
+              ? `삭제 실패: ${err.message} (변경 사항을 되돌렸습니다.)`
+              : '삭제에 실패하여 되돌렸습니다.'
+          );
+        });
       showToast('슬라이드 삭제됨');
     },
     [isAdmin, pairs, showToast]
@@ -368,27 +391,29 @@ export const BlueprintPairArchive: React.FC = () => {
 
   const handleImportPairs = useCallback(
     (nextPairs: BlueprintPairItem[]) => {
-      nextPairs.forEach((p) => dirtyPairIdsRef.current.add(p.id));
       setPairs(nextPairs);
       setActiveIndex(0);
       setSelectedObjectId(null);
+      nextPairs.forEach((p) => dirtyIdsRef.current.add(p.id));
+      flushDirtyPairs();
       showToast('JSON 아카이브 불러옴');
     },
-    [showToast]
+    [flushDirtyPairs, showToast]
   );
 
   const handleResetDefaults = useCallback(() => {
-    INITIAL_BLUEPRINT_PAIRS.forEach((p) => dirtyPairIdsRef.current.add(p.id));
     setPairs(INITIAL_BLUEPRINT_PAIRS);
     setActiveIndex(0);
     setSelectedObjectId(null);
+    INITIAL_BLUEPRINT_PAIRS.forEach((p) => dirtyIdsRef.current.add(p.id));
+    flushDirtyPairs();
     showToast('기본 예제로 초기화됨');
-  }, [showToast]);
+  }, [flushDirtyPairs, showToast]);
 
   if (!activePair) return null;
 
   return (
-    <div className="relative w-full min-h-[calc(100vh-3.5rem)] bg-[#F7F6F2] text-[#1E3A8A]">
+    <div className="relative w-full min-h-[calc(100dvh-3.5rem)] bg-[#F7F6F2] text-[#1E3A8A] overflow-x-clip">
       <StageCanvas
         pairs={pairs}
         activeIndex={safeIndex}
@@ -409,42 +434,60 @@ export const BlueprintPairArchive: React.FC = () => {
         onOpenLetterIntro={() => setLetterOpen(true)}
       />
 
-      {/* Collapsible Object Studio Drawer (admin only, never rendered for guests) */}
-      {isAdmin && (
-        <ObjectStudioDrawer
-          open={studioOpen}
-          pairs={pairs}
-          pair={activePair}
-          selectedObjectId={selectedObjectId}
-          onClose={() => setStudioOpen(false)}
-          onSelectObject={setSelectedObjectId}
-          onUpdatePair={handleUpdatePair}
-          onUpdateObject={handleUpdateObject}
-          onAddObjects={handleAddObjects}
-          onDeleteObject={handleDeleteObject}
-          onAddPair={handleAddPair}
-          onDeletePair={handleDeletePair}
-          onImportPairs={handleImportPairs}
-          onResetDefaults={handleResetDefaults}
-          onNotifyError={(msg) => setStorageError(msg)}
-        />
+      {/* Lazy-loaded Object Studio Drawer (admin only, fetched only when opened) */}
+      {isAdmin && studioOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed top-20 right-5 z-[60] w-[320px] h-64 bg-[#F7F6F2] border border-[#1E3A8A]/20 shadow-lg flex items-center justify-center">
+              <CatLoader variant="inline" size="sm" label="loading..." inkColor={activePair.inkColor} />
+            </div>
+          }
+        >
+          <ObjectStudioDrawer
+            open={studioOpen}
+            pairs={pairs}
+            pair={activePair}
+            selectedObjectId={selectedObjectId}
+            onClose={() => setStudioOpen(false)}
+            onSelectObject={setSelectedObjectId}
+            onUpdatePair={handleUpdatePair}
+            onUpdateObject={handleUpdateObject}
+            onAddObjects={handleAddObjects}
+            onDeleteObject={handleDeleteObject}
+            onAddPair={handleAddPair}
+            onDeletePair={handleDeletePair}
+            onImportPairs={handleImportPairs}
+            onResetDefaults={handleResetDefaults}
+            onNotifyError={(msg) => setStorageError(msg)}
+          />
+        </Suspense>
       )}
 
-      {/* Bianco Click -> Sliding Open Pastel-Blue Envelope & Cream Letter Intro Modal */}
-      <LetterIntroModal
-        open={letterOpen}
-        onClose={() => setLetterOpen(false)}
-        inkColor={activePair.inkColor}
-        canEdit={isAdmin}
-      />
+      {/* Lazy-loaded Bianco Letter Intro Modal (fetched only when opened) */}
+      {letterOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[150] bg-[#0F1B33]/35 backdrop-blur-[4px] flex items-center justify-center">
+              <CatLoader variant="inline" size="sm" label="loading..." inkColor="#F7F6F2" />
+            </div>
+          }
+        >
+          <LetterIntroModal
+            open={letterOpen}
+            onClose={() => setLetterOpen(false)}
+            inkColor={activePair.inkColor}
+            canEdit={isAdmin}
+          />
+        </Suspense>
+      )}
 
-      {/* Restored Original Mini-Game Window (STAR_JOURNEY.EXE) anchored above bottom-right trigger */}
+      {/* Lazy-loaded Mini-Game Window (STAR_JOURNEY.EXE — fetched only when opened) */}
       {miniGameOpen && (
         <div
           id="y2k-minigame-window"
           role="dialog"
           aria-label="미니게임 창"
-          className="fixed inset-3 sm:inset-auto sm:bottom-16 sm:right-8 z-[140] sm:w-[376px] sm:h-[620px] sm:max-h-[calc(100vh-7.5rem)] flex flex-col bg-[#F6F2E8] text-[#2E4664] border-2 border-[#0E1015] shadow-[8px_8px_0_rgba(14,16,21,0.34)] overflow-hidden"
+          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] sm:inset-auto sm:bottom-16 sm:right-8 z-[140] sm:w-[376px] sm:h-[620px] sm:max-h-[calc(100dvh-7.5rem)] flex flex-col bg-[#F6F2E8] text-[#2E4664] border-2 border-[#0E1015] shadow-[8px_8px_0_rgba(14,16,21,0.34)] overflow-hidden"
         >
           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#0A42B8] text-white border-b-2 border-[#0E1015] select-none shrink-0">
             <div className="flex items-center gap-1.5 font-pixel text-[10px] tracking-[0.04em] truncate">
@@ -456,13 +499,13 @@ export const BlueprintPairArchive: React.FC = () => {
                 type="button"
                 onClick={() => setMiniGameOpen(false)}
                 aria-label="최소화"
-                className="w-4 h-4 flex items-center justify-center bg-white text-[#0E1015] border border-[#0E1015] hover:bg-[#DCEAF7] cursor-pointer"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-4 sm:h-4 flex items-center justify-center bg-white text-[#0E1015] border border-[#0E1015] hover:bg-[#DCEAF7] cursor-pointer"
               >
-                <Minus className="w-2.5 h-2.5" />
+                <Minus className="w-3 h-3 sm:w-2.5 sm:h-2.5" />
               </button>
               <span
                 aria-hidden="true"
-                className="w-4 h-4 flex items-center justify-center bg-white text-[#0E1015] border border-[#0E1015] opacity-65"
+                className="hidden sm:flex w-4 h-4 items-center justify-center bg-white text-[#0E1015] border border-[#0E1015] opacity-65"
               >
                 <Square className="w-2 h-2" />
               </span>
@@ -470,29 +513,32 @@ export const BlueprintPairArchive: React.FC = () => {
                 type="button"
                 onClick={() => setMiniGameOpen(false)}
                 aria-label="미니게임 창 닫기"
-                className="w-4 h-4 flex items-center justify-center bg-white text-[#0E1015] border border-[#0E1015] hover:bg-[#0E1015] hover:text-white cursor-pointer transition-colors"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-4 sm:h-4 flex items-center justify-center bg-white text-[#0E1015] border border-[#0E1015] hover:bg-[#0E1015] hover:text-white cursor-pointer transition-colors"
               >
-                <X className="w-2.5 h-2.5" />
+                <X className="w-3.5 h-3.5 sm:w-2.5 sm:h-2.5" />
               </button>
             </div>
           </div>
 
           <div className="flex-1 min-h-0 flex">
-            <StarJourneyGame />
+            <Suspense
+              fallback={
+                <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#F6F2E8] p-6">
+                  <CatLoader variant="inline" size="sm" label="loading game..." inkColor="#0A42B8" />
+                </div>
+              }
+            >
+              <StarJourneyGame />
+            </Suspense>
           </div>
         </div>
-      )}
-
-      {/* Unified Running Blue Cat Loader during slide switches */}
-      {pairSwitching && (
-        <CatLoader variant="overlay" label="loading..." inkColor={activePair.inkColor} />
       )}
 
       {/* Subtle Save Toast */}
       {toastSaved && (
         <div
           role="status"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[90] inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1E3A8A] text-[#F7F6F2] font-ibm-mono text-[10.5px] tracking-[0.06em] shadow-md pointer-events-none"
+          className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[90] inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1E3A8A] text-[#F7F6F2] font-ibm-mono text-[10.5px] tracking-[0.06em] shadow-md pointer-events-none"
         >
           <Check className="w-3.5 h-3.5" />
           <span>{toastSaved}</span>
@@ -503,7 +549,7 @@ export const BlueprintPairArchive: React.FC = () => {
       {storageError && (
         <div
           role="alert"
-          className="fixed bottom-5 right-5 z-[95] max-w-sm bg-[#9E2A2B] text-[#F7F6F2] px-3.5 py-2.5 text-[11px] flex items-start gap-2 shadow-lg"
+          className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] left-[max(1rem,env(safe-area-inset-left))] sm:left-auto z-[95] sm:max-w-sm bg-[#9E2A2B] text-[#F7F6F2] px-3.5 py-2.5 text-[11px] flex items-start gap-2 shadow-lg"
         >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <span className="flex-1 leading-snug">{storageError}</span>
@@ -511,7 +557,7 @@ export const BlueprintPairArchive: React.FC = () => {
             type="button"
             onClick={() => setStorageError(null)}
             aria-label="오류 닫기"
-            className="opacity-80 hover:opacity-100 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -mr-2 -my-2 sm:m-0 flex items-center justify-center opacity-80 hover:opacity-100 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>

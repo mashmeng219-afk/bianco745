@@ -3,6 +3,7 @@ import { Edit3, Eye, FolderClosed, Palette, RotateCcw } from 'lucide-react';
 import { PairArchiveItem, PairCharacterSheet } from '../../pairArchive/types';
 import { PairInlineEdit } from './PairInlineEdit';
 import { PairImageUploadSlot } from './PairImageUploadSlot';
+import { useResolvedFsMedia } from '../../hooks/useLazyMediaUrl';
 import { PostalRoundStamp, WashiTapeStrip } from './PairAnalogClips';
 
 interface PairDetailSheetProps {
@@ -335,11 +336,12 @@ export const PairDetailSheet: React.FC<PairDetailSheetProps> = ({
   onUpdateCharacter,
 }) => {
   const { theme, objects } = pair;
+  const openFolderBgUrl = useResolvedFsMedia(objects.openFolderBgImage, 'full');
 
   return (
     <section
       style={{ backgroundColor: theme.deskBg }}
-      className="relative w-full min-h-[calc(100vh-3.5rem)] px-3 sm:px-6 lg:px-10 py-6 sm:py-8 overflow-x-hidden transition-colors duration-500"
+      className="relative w-full min-h-[calc(100dvh-3.5rem)] px-3 sm:px-6 lg:px-10 pt-6 sm:py-8 pb-[max(2rem,env(safe-area-inset-bottom))] overflow-x-clip transition-colors duration-500"
     >
       {/* Subtle Desk Vignette & Paper Noise */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 pair-desk-vignette z-0" />
@@ -350,11 +352,13 @@ export const PairDetailSheet: React.FC<PairDetailSheetProps> = ({
       />
 
       {/* Optional real attached open two-page folder image glowing subtly behind sheet (pure black bg vanishes via mix-blend-lighten!) */}
-      {objects.openFolderBgImage && (
+      {openFolderBgUrl && (
         <img
-          src={objects.openFolderBgImage}
+          src={openFolderBgUrl}
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="pointer-events-none select-none hidden xl:block absolute top-14 left-1/2 -translate-x-1/2 w-[92%] max-w-[1320px] h-[calc(100%-5rem)] object-fill opacity-[0.22] mix-blend-lighten z-[2]"
         />
@@ -394,7 +398,7 @@ export const PairDetailSheet: React.FC<PairDetailSheetProps> = ({
               <button
                 type="button"
                 onClick={onOpenThemePopover}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-[#F3EDE3]/25 text-[#F3EDE3]/90 hover:border-[#F3EDE3]/70 transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-1.5 text-[11px] font-medium border border-[#F3EDE3]/25 text-[#F3EDE3]/90 hover:border-[#F3EDE3]/70 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Palette className="w-3.5 h-3.5" />
                 <span>테마 색상</span>
@@ -403,7 +407,7 @@ export const PairDetailSheet: React.FC<PairDetailSheetProps> = ({
               <button
                 type="button"
                 onClick={onToggleEditing}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                   editing
                     ? 'bg-[#F3EDE3] border-[#F3EDE3] text-[#1F1814]'
                     : 'border-[#F3EDE3]/25 text-[#F3EDE3]/90 hover:border-[#F3EDE3]/70'
@@ -419,7 +423,7 @@ export const PairDetailSheet: React.FC<PairDetailSheetProps> = ({
             type="button"
             onClick={onClose}
             style={{ backgroundColor: theme.accentColor, borderColor: theme.accentColor }}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 text-[11px] font-semibold text-[#F8F3EB] border hover:brightness-110 transition-all cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-4 py-1.5 text-[11px] font-semibold text-[#F8F3EB] border hover:brightness-110 transition-all cursor-pointer whitespace-nowrap"
           >
             <FolderClosed className="w-3.5 h-3.5" />
             <span>파일 덮기</span>
@@ -520,7 +524,7 @@ export const PairDetailSheet: React.FC<PairDetailSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-[#2C241E]/25 text-[#2C241E] hover:bg-[#2C241E] hover:text-[#F5EFE7] transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-1.5 text-[11px] font-medium border border-[#2C241E]/25 text-[#2C241E] hover:bg-[#2C241E] hover:text-[#F5EFE7] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
             <span>목록으로 돌아가기</span>

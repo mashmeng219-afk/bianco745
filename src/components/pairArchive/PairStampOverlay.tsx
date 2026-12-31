@@ -1,4 +1,5 @@
 import React from 'react';
+import { useResolvedFsMedia } from '../../hooks/useLazyMediaUrl';
 
 interface PairStampOverlayProps {
   visible: boolean;
@@ -19,6 +20,7 @@ export const PairStampOverlay: React.FC<PairStampOverlayProps> = ({
   stampImage,
   dateLabel,
 }) => {
+  const resolvedStamp = useResolvedFsMedia(stampImage, 'full');
   if (!visible) return null;
 
   return (
@@ -30,10 +32,11 @@ export const PairStampOverlay: React.FC<PairStampOverlayProps> = ({
       <div className="absolute inset-0 bg-black/22 pair-stamp-backdrop" />
 
       <div className="relative translate-x-[6%] -translate-y-[8%] pair-stamp-impact">
-        {stampImage ? (
+        {resolvedStamp ? (
           <img
-            src={stampImage}
+            src={resolvedStamp}
             alt={stampText || '도장'}
+            decoding="async"
             referrerPolicy="no-referrer"
             className="w-[240px] sm:w-[320px] h-auto object-contain select-none"
           />

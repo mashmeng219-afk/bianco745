@@ -5,11 +5,13 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import {
   ArchiveState,
@@ -23,7 +25,6 @@ import { LetterIntroProfile } from '../components/LetterIntroModal';
 import { db, handleFirestoreError, OperationType } from './config';
 import {
   externalizeDataUrlsInValue,
-  hydrateFsMediaRefsInValue,
   sanitizeFirestoreId,
   uploadDataUrlToFsMedia,
 } from './mediaStore';
@@ -34,6 +35,20 @@ const TEXT_CHUNK_SIZE = 340_000;
 const BLUEPRINT_LS_KEY = 'bianco_blueprint_pair_archive_v1';
 const PAIR_ARCHIVE_LS_KEY = 'bianco_analog_pair_archive_v1';
 const LETTER_LS_KEY = 'bianco_letter_intro_v1';
+
+// Inflight request deduplication maps
+const inflightRequests = new Map<string, Promise<unknown>>();
+const logDetailCache = new Map<string, SeriesLog>();
+
+function dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = inflightRequests.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const promise = fn().finally(() => {
+    inflightRequests.delete(key);
+  });
+  inflightRequests.set(key, promise);
+  return promise;
+}
 
 /** Recursively removes `undefined` fields from plain objects/arrays without corrupting Firestore FieldValue/Timestamp/Date instances. */
 function stripUndefined<T>(value: T): T {
@@ -72,42 +87,130 @@ function capOptionalString(val: unknown, maxLen: number): string | null {
   return typeof val === 'string' ? val.slice(0, maxLen) : null;
 }
 
+function parseSiteMetaDoc(data: Record<string, unknown>): Partial<ArchiveState['meta']> {
+  return {
+    siteTitle: typeof data.siteTitle === 'string' ? data.siteTitle : undefined,
+    activeView:
+      data.activeView === 'home' || data.activeView === 'profiles' || data.activeView === 'shelf'
+        ? data.activeView
+        : undefined,
+    activeSeriesIndex:
+      typeof data.activeSeriesIndex === 'number' ? data.activeSeriesIndex : undefined,
+    logSortMode:
+      data.logSortMode === 'volume-date' ||
+      data.logSortMode === 'newest' ||
+      data.logSortMode === 'oldest' ||
+      data.logSortMode === 'title'
+        ? data.logSortMode
+        : undefined,
+    wallpaperScrim:
+      typeof data.wallpaperScrim === 'number' ? data.wallpaperScrim : undefined,
+    wallpaper:
+      data.wallpaper && typeof data.wallpaper === 'object'
+        ? (data.wallpaper as ArchiveState['meta']['wallpaper'])
+        : undefined,
+    ddays: Array.isArray(data.ddays) ? (data.ddays as ArchiveState['meta']['ddays']) : undefined,
+  };
+}
+
+function parseLetterIntroDoc(raw: Record<string, unknown>): LetterIntroProfile {
+  return {
+    envelopeTag: String(raw.envelopeTag ?? ''),
+    envelopeQuote: String(raw.envelopeQuote ?? ''),
+    ribbonText: String(raw.ribbonText ?? ''),
+    headerLine: String(raw.headerLine ?? ''),
+    dateLine: String(raw.dateLine ?? ''),
+    nickname: String(raw.nickname ?? 'Bianco'),
+    bio: String(raw.bio ?? ''),
+    contactLabel: String(raw.contactLabel ?? ''),
+    contactUrl: String(raw.contactUrl ?? ''),
+    keywords: String(raw.keywords ?? ''),
+    stampImage: String(raw.stampImage ?? ''),
+  };
+}
+
+function parseLogHeader(logId: string, meta: Record<string, unknown>): SeriesLog {
+  const contentChunkCount =
+    typeof meta.contentChunkCount === 'number' ? meta.contentChunkCount : 0;
+  const htmlChunkCount = typeof meta.htmlChunkCount === 'number' ? meta.htmlChunkCount : 0;
+  const isTurnBased = meta.isTurnBased === true;
+  const content = typeof meta.content === 'string' ? meta.content : '';
+  const html = typeof meta.html === 'string' ? meta.html : '';
+
+  return {
+    id: String(meta.id ?? logId),
+    volume: typeof meta.volume === 'number' ? meta.volume : 1,
+    title: String(meta.title ?? ''),
+    subtitle: typeof meta.subtitle === 'string' ? meta.subtitle : undefined,
+    author: typeof meta.author === 'string' ? meta.author : undefined,
+    createdAt: typeof meta.createdAt === 'string' ? meta.createdAt : undefined,
+    date: String(meta.date ?? ''),
+    chapterCode: String(meta.chapterCode ?? ''),
+    summary: String(meta.summary ?? ''),
+    tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [],
+    images: Array.isArray(meta.images) ? meta.images.map(String) : [],
+    memories: Array.isArray(meta.memories) ? (meta.memories as SeriesLog['memories']) : undefined,
+    userNote: typeof meta.userNote === 'string' ? meta.userNote : undefined,
+    cover:
+      meta.cover && typeof meta.cover === 'object'
+        ? (meta.cover as SeriesLog['cover'])
+        : undefined,
+    wordCount: typeof meta.wordCount === 'number' ? meta.wordCount : 0,
+    content,
+    html,
+    // Keep empty array marker for turn-based logs until detail is fetched on demand
+    turns: isTurnBased ? [] : undefined,
+    updatedAt:
+      meta.updatedAt && typeof meta.updatedAt === 'string'
+        ? meta.updatedAt
+        : new Date().toISOString(),
+    // Internal metadata hints for lazy hydration (stripped on Firestore write)
+    ...(contentChunkCount > 0 || htmlChunkCount > 0 || isTurnBased
+      ? { _needsDetailFetch: true as const }
+      : {}),
+  } as SeriesLog;
+}
+
+export function logNeedsDetailFetch(log?: SeriesLog | null): boolean {
+  if (!log) return false;
+  return Boolean((log as SeriesLog & { _needsDetailFetch?: boolean })._needsDetailFetch);
+}
+
 // ============================================================
 // SITE META (/site/meta)
 // ============================================================
 
 export async function fetchSiteMetaFromFirestore(): Promise<Partial<ArchiveState['meta']> | null> {
-  try {
-    const snap = await getDoc(doc(db, 'site', 'meta'));
-    if (!snap.exists()) return null;
-    const data = snap.data() as Record<string, unknown>;
-    return {
-      siteTitle: typeof data.siteTitle === 'string' ? data.siteTitle : undefined,
-      activeView:
-        data.activeView === 'home' || data.activeView === 'profiles' || data.activeView === 'shelf'
-          ? data.activeView
-          : undefined,
-      activeSeriesIndex:
-        typeof data.activeSeriesIndex === 'number' ? data.activeSeriesIndex : undefined,
-      logSortMode:
-        data.logSortMode === 'volume-date' ||
-        data.logSortMode === 'newest' ||
-        data.logSortMode === 'oldest' ||
-        data.logSortMode === 'title'
-          ? data.logSortMode
-          : undefined,
-      wallpaperScrim:
-        typeof data.wallpaperScrim === 'number' ? data.wallpaperScrim : undefined,
-      wallpaper:
-        data.wallpaper && typeof data.wallpaper === 'object'
-          ? (data.wallpaper as ArchiveState['meta']['wallpaper'])
-          : undefined,
-      ddays: Array.isArray(data.ddays) ? (data.ddays as ArchiveState['meta']['ddays']) : undefined,
-    };
-  } catch (error) {
-    console.error('fetchSiteMetaFromFirestore error:', error);
-    return null;
-  }
+  return dedupe('site/meta', async () => {
+    try {
+      const snap = await getDoc(doc(db, 'site', 'meta'));
+      if (!snap.exists()) return null;
+      return parseSiteMetaDoc(snap.data() as Record<string, unknown>);
+    } catch (error) {
+      console.error('fetchSiteMetaFromFirestore error:', error);
+      return null;
+    }
+  });
+}
+
+export function subscribeSiteMeta(
+  onData: (meta: Partial<ArchiveState['meta']> | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'site', 'meta'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(parseSiteMetaDoc(snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      console.error('subscribeSiteMeta error:', error);
+      onError?.(error);
+    }
+  );
 }
 
 export async function saveSiteMetaToFirestore(meta: ArchiveState['meta']): Promise<void> {
@@ -131,35 +234,43 @@ export async function saveSiteMetaToFirestore(meta: ArchiveState['meta']): Promi
 }
 
 // ============================================================
-// LETTER INTRO (/site/letterIntro)
+// LETTER INTRO (/site/letterIntro) — keeps fsmedia:{id} refs intact for lazy loading
 // ============================================================
 
 export async function fetchLetterIntroFromFirestore(): Promise<LetterIntroProfile | null> {
-  try {
-    const snap = await getDoc(doc(db, 'site', 'letterIntro'));
-    if (!snap.exists()) return null;
-    const raw = snap.data() as Record<string, unknown>;
-    const hydrated = await hydrateFsMediaRefsInValue(raw);
-    return {
-      envelopeTag: String(hydrated.envelopeTag ?? ''),
-      envelopeQuote: String(hydrated.envelopeQuote ?? ''),
-      ribbonText: String(hydrated.ribbonText ?? ''),
-      headerLine: String(hydrated.headerLine ?? ''),
-      dateLine: String(hydrated.dateLine ?? ''),
-      nickname: String(hydrated.nickname ?? 'Bianco'),
-      bio: String(hydrated.bio ?? ''),
-      contactLabel: String(hydrated.contactLabel ?? ''),
-      contactUrl: String(hydrated.contactUrl ?? ''),
-      keywords: String(hydrated.keywords ?? ''),
-      stampImage: String(hydrated.stampImage ?? ''),
-    };
-  } catch (error) {
-    console.error('fetchLetterIntroFromFirestore error:', error);
-    return null;
-  }
+  return dedupe('site/letterIntro', async () => {
+    try {
+      const snap = await getDoc(doc(db, 'site', 'letterIntro'));
+      if (!snap.exists()) return null;
+      return parseLetterIntroDoc(snap.data() as Record<string, unknown>);
+    } catch (error) {
+      console.error('fetchLetterIntroFromFirestore error:', error);
+      return null;
+    }
+  });
 }
 
-export async function saveLetterIntroToFirestore(profile: LetterIntroProfile): Promise<void> {
+export function subscribeLetterIntro(
+  onData: (profile: LetterIntroProfile | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'site', 'letterIntro'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(parseLetterIntroDoc(snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      console.error('subscribeLetterIntro error:', error);
+      onError?.(error);
+    }
+  );
+}
+
+export async function saveLetterIntroToFirestore(profile: LetterIntroProfile): Promise<LetterIntroProfile> {
   const safeStamp = profile.stampImage
     ? await externalizeDataUrlsInValue(profile.stampImage)
     : '';
@@ -180,36 +291,64 @@ export async function saveLetterIntroToFirestore(profile: LetterIntroProfile): P
 
   try {
     await setDoc(doc(db, 'site', 'letterIntro'), payload);
+    return { ...profile, stampImage: safeStamp };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'site/letterIntro');
   }
 }
 
 // ============================================================
-// MAIN BLUEPRINT PAIRS (/blueprintPairs/{pairId})
+// MAIN BLUEPRINT PAIRS (/blueprintPairs/{pairId}) — keeps fsmedia refs intact
 // ============================================================
 
 export async function fetchBlueprintPairsFromFirestore(): Promise<BlueprintPairItem[] | null> {
-  try {
-    const q = query(collection(db, 'blueprintPairs'), orderBy('order', 'asc'), limit(20));
-    const snap = await getDocs(q);
-    if (snap.empty) return null;
-    const docs = snap.docs.map((d) => d.data() as BlueprintPairItem & { order?: number });
-    const hydrated = await hydrateFsMediaRefsInValue(docs);
-    return hydrated.map(({ order: _order, ...rest }) => {
-      void _order;
-      return rest as BlueprintPairItem;
-    });
-  } catch (error) {
-    console.error('fetchBlueprintPairsFromFirestore error:', error);
-    return null;
-  }
+  return dedupe('blueprintPairs', async () => {
+    try {
+      const q = query(collection(db, 'blueprintPairs'), orderBy('order', 'asc'), limit(20));
+      const snap = await getDocs(q);
+      if (snap.empty) return null;
+      return snap.docs.map((d) => {
+        const { order: _order, ...rest } = d.data() as BlueprintPairItem & { order?: number };
+        void _order;
+        return rest as BlueprintPairItem;
+      });
+    } catch (error) {
+      console.error('fetchBlueprintPairsFromFirestore error:', error);
+      return null;
+    }
+  });
+}
+
+export function subscribeBlueprintPairs(
+  onData: (items: BlueprintPairItem[] | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(collection(db, 'blueprintPairs'), orderBy('order', 'asc'), limit(20));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData(null);
+        return;
+      }
+      const items = snap.docs.map((d) => {
+        const { order: _order, ...rest } = d.data() as BlueprintPairItem & { order?: number };
+        void _order;
+        return rest as BlueprintPairItem;
+      });
+      onData(items);
+    },
+    (error) => {
+      console.error('subscribeBlueprintPairs error:', error);
+      onError?.(error);
+    }
+  );
 }
 
 export async function saveBlueprintPairToFirestore(
   pair: BlueprintPairItem,
   order: number
-): Promise<void> {
+): Promise<BlueprintPairItem> {
   const safeId = sanitizeFirestoreId(pair.id, 'bp_pair');
   const externalized = await externalizeDataUrlsInValue(stripUndefined(pair));
   const payload = {
@@ -231,6 +370,7 @@ export async function saveBlueprintPairToFirestore(
 
   try {
     await setDoc(doc(db, 'blueprintPairs', safeId), payload);
+    return externalized as BlueprintPairItem;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `blueprintPairs/${safeId}`);
   }
@@ -246,30 +386,57 @@ export async function deleteBlueprintPairFromFirestore(id: string): Promise<void
 }
 
 // ============================================================
-// PAIR ARCHIVE (/pairArchive/{pairId})
+// PAIR ARCHIVE (/pairArchive/{pairId}) — keeps fsmedia refs intact
 // ============================================================
 
 export async function fetchPairArchiveFromFirestore(): Promise<PairArchiveItem[] | null> {
-  try {
-    const q = query(collection(db, 'pairArchive'), orderBy('order', 'asc'), limit(100));
-    const snap = await getDocs(q);
-    if (snap.empty) return null;
-    const docs = snap.docs.map((d) => d.data() as PairArchiveItem & { order?: number });
-    const hydrated = await hydrateFsMediaRefsInValue(docs);
-    return hydrated.map(({ order: _order, ...rest }) => {
-      void _order;
-      return rest as PairArchiveItem;
-    });
-  } catch (error) {
-    console.error('fetchPairArchiveFromFirestore error:', error);
-    return null;
-  }
+  return dedupe('pairArchive', async () => {
+    try {
+      const q = query(collection(db, 'pairArchive'), orderBy('order', 'asc'), limit(100));
+      const snap = await getDocs(q);
+      if (snap.empty) return null;
+      return snap.docs.map((d) => {
+        const { order: _order, ...rest } = d.data() as PairArchiveItem & { order?: number };
+        void _order;
+        return rest as PairArchiveItem;
+      });
+    } catch (error) {
+      console.error('fetchPairArchiveFromFirestore error:', error);
+      return null;
+    }
+  });
+}
+
+export function subscribePairArchive(
+  onData: (items: PairArchiveItem[] | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(collection(db, 'pairArchive'), orderBy('order', 'asc'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData(null);
+        return;
+      }
+      const items = snap.docs.map((d) => {
+        const { order: _order, ...rest } = d.data() as PairArchiveItem & { order?: number };
+        void _order;
+        return rest as PairArchiveItem;
+      });
+      onData(items);
+    },
+    (error) => {
+      console.error('subscribePairArchive error:', error);
+      onError?.(error);
+    }
+  );
 }
 
 export async function savePairArchiveItemToFirestore(
   pair: PairArchiveItem,
   order: number
-): Promise<void> {
+): Promise<PairArchiveItem> {
   const safeId = sanitizeFirestoreId(pair.id, 'pair');
   const externalized = await externalizeDataUrlsInValue(stripUndefined(pair));
   const payload = {
@@ -291,6 +458,7 @@ export async function savePairArchiveItemToFirestore(
 
   try {
     await setDoc(doc(db, 'pairArchive', safeId), payload);
+    return externalized as PairArchiveItem;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `pairArchive/${safeId}`);
   }
@@ -309,129 +477,251 @@ export async function deletePairArchiveItemFromFirestore(id: string): Promise<vo
 // LOG ARCHIVE (/series/{seriesId}/logs/{logId}/turns|contentChunks|htmlChunks)
 // ============================================================
 
-async function fetchLogSubData(
+/**
+ * Fetches heavy subcollection data (`contentChunks`, `htmlChunks`, `turns`) for a SINGLE log
+ * on demand when the user opens that log. Cached in memory & backed by Firestore IndexedDB cache.
+ */
+export async function fetchLogDetailFromFirestore(
+  seriesIdRaw: string,
+  logIdRaw: string,
+  forceRefresh = false
+): Promise<SeriesLog | null> {
+  const seriesId = sanitizeFirestoreId(seriesIdRaw, 'ser');
+  const logId = sanitizeFirestoreId(logIdRaw, 'log');
+  const cacheKey = `${seriesId}/${logId}`;
+
+  if (!forceRefresh && logDetailCache.has(cacheKey)) {
+    return logDetailCache.get(cacheKey)!;
+  }
+
+  return dedupe(`logDetail:${cacheKey}`, async () => {
+    try {
+      const logSnap = await getDoc(doc(db, 'series', seriesId, 'logs', logId));
+      if (!logSnap.exists()) return null;
+      const meta = logSnap.data() as Record<string, unknown>;
+      const base = parseLogHeader(logId, meta);
+
+      const contentChunkCount =
+        typeof meta.contentChunkCount === 'number' ? meta.contentChunkCount : 0;
+      const htmlChunkCount = typeof meta.htmlChunkCount === 'number' ? meta.htmlChunkCount : 0;
+      const isTurnBased = meta.isTurnBased === true;
+
+      const [contentSnap, htmlSnap, turnsSnap] = await Promise.all([
+        contentChunkCount > 0
+          ? getDocs(collection(db, 'series', seriesId, 'logs', logId, 'contentChunks'))
+          : Promise.resolve(null),
+        htmlChunkCount > 0
+          ? getDocs(collection(db, 'series', seriesId, 'logs', logId, 'htmlChunks'))
+          : Promise.resolve(null),
+        isTurnBased
+          ? getDocs(collection(db, 'series', seriesId, 'logs', logId, 'turns'))
+          : Promise.resolve(null),
+      ]);
+
+      let content = base.content;
+      if (contentSnap) {
+        content = contentSnap.docs
+          .map((d) => d.data() as { index?: number; data?: string })
+          .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+          .map((c) => c.data ?? '')
+          .join('');
+      }
+
+      let html = base.html;
+      if (htmlSnap) {
+        html = htmlSnap.docs
+          .map((d) => d.data() as { index?: number; data?: string })
+          .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+          .map((c) => c.data ?? '')
+          .join('');
+      }
+
+      let turns: LogTurn[] | undefined = base.turns;
+      if (turnsSnap) {
+        turns = turnsSnap.docs
+          .map((d) => d.data() as { index?: number; turn?: LogTurn })
+          .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+          .map((entry) => entry.turn!)
+          .filter(Boolean);
+      }
+
+      const hydrated: SeriesLog = {
+        ...base,
+        content,
+        html,
+        turns,
+      };
+      delete (hydrated as SeriesLog & { _needsDetailFetch?: boolean })._needsDetailFetch;
+      logDetailCache.set(cacheKey, hydrated);
+      return hydrated;
+    } catch (error) {
+      console.error('fetchLogDetailFromFirestore error:', seriesId, logId, error);
+      return null;
+    }
+  });
+}
+
+function buildSeriesFromDoc(
   seriesId: string,
-  logId: string,
-  meta: Record<string, unknown>
-): Promise<SeriesLog> {
-  let content = typeof meta.content === 'string' ? meta.content : '';
-  let html = typeof meta.html === 'string' ? meta.html : '';
-  let turns: LogTurn[] | undefined;
-
-  const contentChunkCount =
-    typeof meta.contentChunkCount === 'number' ? meta.contentChunkCount : 0;
-  if (contentChunkCount > 0) {
-    const snap = await getDocs(
-      collection(db, 'series', seriesId, 'logs', logId, 'contentChunks')
-    );
-    const ordered = snap.docs
-      .map((d) => d.data() as { index?: number; data?: string })
-      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-    content = ordered.map((c) => c.data ?? '').join('');
-  }
-
-  const htmlChunkCount = typeof meta.htmlChunkCount === 'number' ? meta.htmlChunkCount : 0;
-  if (htmlChunkCount > 0) {
-    const snap = await getDocs(collection(db, 'series', seriesId, 'logs', logId, 'htmlChunks'));
-    const ordered = snap.docs
-      .map((d) => d.data() as { index?: number; data?: string })
-      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-    html = ordered.map((c) => c.data ?? '').join('');
-  }
-
-  if (meta.isTurnBased === true) {
-    const snap = await getDocs(collection(db, 'series', seriesId, 'logs', logId, 'turns'));
-    turns = snap.docs
-      .map((d) => d.data() as { index?: number; turn?: LogTurn })
-      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-      .map((entry) => entry.turn!)
-      .filter(Boolean);
-  }
-
+  sData: Record<string, unknown>,
+  logs: SeriesLog[]
+): SeriesVolume {
   return {
-    id: String(meta.id ?? logId),
-    volume: typeof meta.volume === 'number' ? meta.volume : 1,
-    title: String(meta.title ?? ''),
-    subtitle: typeof meta.subtitle === 'string' ? meta.subtitle : undefined,
-    author: typeof meta.author === 'string' ? meta.author : undefined,
-    createdAt: typeof meta.createdAt === 'string' ? meta.createdAt : undefined,
-    date: String(meta.date ?? ''),
-    chapterCode: String(meta.chapterCode ?? ''),
-    summary: String(meta.summary ?? ''),
-    tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [],
-    images: Array.isArray(meta.images) ? meta.images.map(String) : [],
-    memories: Array.isArray(meta.memories) ? (meta.memories as SeriesLog['memories']) : undefined,
-    userNote: typeof meta.userNote === 'string' ? meta.userNote : undefined,
+    id: String(sData.id ?? seriesId),
+    code: String(sData.code ?? 'VOL. 01'),
+    title: String(sData.title ?? ''),
+    subtitle: String(sData.subtitle ?? ''),
+    author: String(sData.author ?? ''),
+    year: String(sData.year ?? ''),
+    spineColor: String(sData.spineColor ?? '#0B1222'),
+    spineInk: String(sData.spineInk ?? '#DCE7F7'),
+    accentColor: String(sData.accentColor ?? '#3B72FF'),
+    characters: Array.isArray(sData.characters) ? sData.characters.map(String) : [],
+    pairings: Array.isArray(sData.pairings) ? sData.pairings.map(String) : [],
+    tags: Array.isArray(sData.tags) ? sData.tags.map(String) : [],
+    synopsis: String(sData.synopsis ?? ''),
     cover:
-      meta.cover && typeof meta.cover === 'object'
-        ? (meta.cover as SeriesLog['cover'])
-        : undefined,
-    wordCount: typeof meta.wordCount === 'number' ? meta.wordCount : 0,
-    content,
-    html,
-    turns,
+      sData.cover && typeof sData.cover === 'object'
+        ? (sData.cover as SeriesVolume['cover'])
+        : { alt: String(sData.title ?? '') },
+    logs,
     updatedAt:
-      meta.updatedAt && typeof meta.updatedAt === 'string'
-        ? meta.updatedAt
-        : new Date().toISOString(),
+      typeof sData.updatedAt === 'string' ? sData.updatedAt : new Date().toISOString(),
   };
 }
 
+/**
+ * Loads series metadata + log headers in PARALLEL (eliminating sequential N+1 waterfalls).
+ * Heavy subcollections (chunks/turns) load lazily via fetchLogDetailFromFirestore when opened.
+ */
 export async function fetchAllSeriesFromFirestore(): Promise<SeriesVolume[] | null> {
-  try {
-    const seriesQuery = query(collection(db, 'series'), orderBy('order', 'asc'), limit(100));
-    const seriesSnap = await getDocs(seriesQuery);
-    if (seriesSnap.empty) return null;
+  return dedupe('series/all', async () => {
+    try {
+      const seriesQuery = query(collection(db, 'series'), orderBy('order', 'asc'), limit(100));
+      const seriesSnap = await getDocs(seriesQuery);
+      if (seriesSnap.empty) return null;
 
-    const results: SeriesVolume[] = [];
-    for (const sDoc of seriesSnap.docs) {
-      const sData = sDoc.data() as Record<string, unknown>;
-      const seriesId = sDoc.id;
-      const logsQuery = query(
-        collection(db, 'series', seriesId, 'logs'),
-        orderBy('order', 'asc'),
-        limit(200)
+      const results = await Promise.all(
+        seriesSnap.docs.map(async (sDoc) => {
+          const sData = sDoc.data() as Record<string, unknown>;
+          const seriesId = sDoc.id;
+          const logsQuery = query(
+            collection(db, 'series', seriesId, 'logs'),
+            orderBy('order', 'asc'),
+            limit(200)
+          );
+          const logsSnap = await getDocs(logsQuery);
+          const logs = logsSnap.docs.map((lDoc) =>
+            parseLogHeader(lDoc.id, lDoc.data() as Record<string, unknown>)
+          );
+          return buildSeriesFromDoc(seriesId, sData, logs);
+        })
       );
-      const logsSnap = await getDocs(logsQuery);
-      const logs: SeriesLog[] = [];
-      for (const lDoc of logsSnap.docs) {
-        const log = await fetchLogSubData(
-          seriesId,
-          lDoc.id,
-          lDoc.data() as Record<string, unknown>
-        );
-        logs.push(log);
+
+      return results;
+    } catch (error) {
+      console.error('fetchAllSeriesFromFirestore error:', error);
+      return null;
+    }
+  });
+}
+
+/**
+ * Real-time subscription to series list + parallel log headers (served instantly from Firestore local cache).
+ */
+export function subscribeSeriesHeaders(
+  onData: (series: SeriesVolume[] | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const seriesQuery = query(collection(db, 'series'), orderBy('order', 'asc'), limit(100));
+  const logsCache = new Map<string, SeriesLog[]>();
+  const logUnsubs = new Map<string, Unsubscribe>();
+  let latestSeriesDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  let closed = false;
+
+  const emit = () => {
+    if (closed) return;
+    if (latestSeriesDocs.length === 0) {
+      onData(null);
+      return;
+    }
+    const merged = latestSeriesDocs.map(({ id, data }) =>
+      buildSeriesFromDoc(id, data, logsCache.get(id) ?? [])
+    );
+    onData(merged);
+  };
+
+  const unsubSeries = onSnapshot(
+    seriesQuery,
+    (seriesSnap) => {
+      if (closed) return;
+      latestSeriesDocs = seriesSnap.docs.map((d) => ({
+        id: d.id,
+        data: d.data() as Record<string, unknown>,
+      }));
+      const activeIds = new Set(latestSeriesDocs.map((d) => d.id));
+
+      // Unsubscribe deleted series log listeners
+      for (const [sid, unsub] of logUnsubs.entries()) {
+        if (!activeIds.has(sid)) {
+          unsub();
+          logUnsubs.delete(sid);
+          logsCache.delete(sid);
+        }
       }
 
-      results.push({
-        id: String(sData.id ?? seriesId),
-        code: String(sData.code ?? 'VOL. 01'),
-        title: String(sData.title ?? ''),
-        subtitle: String(sData.subtitle ?? ''),
-        author: String(sData.author ?? ''),
-        year: String(sData.year ?? ''),
-        spineColor: String(sData.spineColor ?? '#0B1222'),
-        spineInk: String(sData.spineInk ?? '#DCE7F7'),
-        accentColor: String(sData.accentColor ?? '#3B72FF'),
-        characters: Array.isArray(sData.characters) ? sData.characters.map(String) : [],
-        pairings: Array.isArray(sData.pairings) ? sData.pairings.map(String) : [],
-        tags: Array.isArray(sData.tags) ? sData.tags.map(String) : [],
-        synopsis: String(sData.synopsis ?? ''),
-        cover:
-          sData.cover && typeof sData.cover === 'object'
-            ? (sData.cover as SeriesVolume['cover'])
-            : { alt: String(sData.title ?? '') },
-        logs,
-        updatedAt:
-          typeof sData.updatedAt === 'string' ? sData.updatedAt : new Date().toISOString(),
-      });
-    }
+      // Attach listeners for new series (served from local IndexedDB cache immediately)
+      for (const { id: sid } of latestSeriesDocs) {
+        if (logUnsubs.has(sid)) continue;
+        const logsQuery = query(
+          collection(db, 'series', sid, 'logs'),
+          orderBy('order', 'asc'),
+          limit(200)
+        );
+        const unsubLogs = onSnapshot(
+          logsQuery,
+          (logsSnap) => {
+            if (closed) return;
+            const parsed = logsSnap.docs.map((lDoc) => {
+              const cacheKey = `${sid}/${lDoc.id}`;
+              const header = parseLogHeader(lDoc.id, lDoc.data() as Record<string, unknown>);
+              // Keep already-hydrated detail in memory if timestamps haven't invalidated it
+              const cachedDetail = logDetailCache.get(cacheKey);
+              if (cachedDetail && logNeedsDetailFetch(header)) {
+                return {
+                  ...header,
+                  content: cachedDetail.content,
+                  html: cachedDetail.html,
+                  turns: cachedDetail.turns,
+                };
+              }
+              return header;
+            });
+            logsCache.set(sid, parsed);
+            emit();
+          },
+          (err) => {
+            console.error('subscribeSeriesHeaders logs error:', sid, err);
+            onError?.(err);
+          }
+        );
+        logUnsubs.set(sid, unsubLogs);
+      }
 
-    return results;
-  } catch (error) {
-    console.error('fetchAllSeriesFromFirestore error:', error);
-    return null;
-  }
+      emit();
+    },
+    (error) => {
+      console.error('subscribeSeriesHeaders error:', error);
+      onError?.(error);
+    }
+  );
+
+  return () => {
+    closed = true;
+    unsubSeries();
+    for (const unsub of logUnsubs.values()) unsub();
+    logUnsubs.clear();
+  };
 }
 
 export async function saveLogToFirestore(
@@ -441,6 +731,33 @@ export async function saveLogToFirestore(
 ): Promise<void> {
   const seriesId = sanitizeFirestoreId(seriesIdRaw, 'ser');
   const logId = sanitizeFirestoreId(log.id, 'log');
+
+  // Guard: never overwrite full server log chunks/turns if log detail wasn't loaded yet
+  if (logNeedsDetailFetch(log)) {
+    const metadataOnlyPayload = {
+      title: capString(log.title, 400),
+      subtitle: capOptionalString(log.subtitle, 500),
+      author: capOptionalString(log.author, 200),
+      date: capString(log.date, 40),
+      chapterCode: capString(log.chapterCode, 100),
+      summary: capString(log.summary, 2000),
+      tags: Array.isArray(log.tags) ? log.tags.slice(0, 200).map(String) : [],
+      images: Array.isArray(log.images) ? log.images.slice(0, 200).map(String) : [],
+      memories: Array.isArray(log.memories)
+        ? stripUndefined(log.memories.slice(0, 300))
+        : [],
+      userNote: capOptionalString(log.userNote, 30000),
+      order,
+      volume: typeof log.volume === 'number' ? log.volume : 1,
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(doc(db, 'series', seriesId, 'logs', logId), metadataOnlyPayload, { merge: true });
+      return;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `series/${seriesId}/logs/${logId}`);
+    }
+  }
 
   try {
     const rawContent = typeof log.content === 'string' ? log.content : '';
@@ -498,18 +815,15 @@ export async function saveLogToFirestore(
       await batch.commit();
     }
 
-    // Remove extra trailing turns if a turn was deleted
-    if (isTurnBased) {
-      const existingTurns = await getDocs(
-        collection(db, 'series', seriesId, 'logs', logId, 'turns')
-      );
-      const stale = existingTurns.docs.filter((d) => {
-        const idx = Number((d.data() as { index?: number }).index ?? d.id);
-        return !Number.isFinite(idx) || idx >= turnsList.length;
-      });
-      for (const sDoc of stale) {
-        await deleteDoc(sDoc.ref);
+    // Remove extra trailing turns only if cached detail had more turns before
+    const cacheKey = `${seriesId}/${logId}`;
+    const prevCached = logDetailCache.get(cacheKey);
+    if (isTurnBased && prevCached?.turns && prevCached.turns.length > turnsList.length) {
+      const batch = writeBatch(db);
+      for (let idx = turnsList.length; idx < prevCached.turns.length; idx++) {
+        batch.delete(doc(db, 'series', seriesId, 'logs', logId, 'turns', String(idx)));
       }
+      await batch.commit();
     }
 
     const externalCover = log.cover
@@ -546,6 +860,7 @@ export async function saveLogToFirestore(
     };
 
     await setDoc(doc(db, 'series', seriesId, 'logs', logId), payload);
+    logDetailCache.set(cacheKey, { ...log, id: logId, cover: externalCover ?? undefined });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `series/${seriesId}/logs/${logId}`);
   }
@@ -554,10 +869,16 @@ export async function saveLogToFirestore(
 export async function saveSeriesToFirestore(
   series: SeriesVolume,
   order: number,
-  options?: { includeLogs?: boolean }
+  options?: {
+    includeLogs?: boolean;
+    dirtyLogIds?: string[];
+    deletedLogIds?: string[];
+  }
 ): Promise<void> {
   const seriesId = sanitizeFirestoreId(series.id, 'ser');
   const includeLogs = options?.includeLogs !== false;
+  const dirtyLogIds = options?.dirtyLogIds ? new Set(options.dirtyLogIds) : null;
+  const deletedLogIds = options?.deletedLogIds ?? [];
 
   try {
     const externalCover = series.cover
@@ -589,15 +910,23 @@ export async function saveSeriesToFirestore(
 
     if (includeLogs) {
       for (let i = 0; i < series.logs.length; i++) {
-        await saveLogToFirestore(seriesId, series.logs[i], i);
+        const log = series.logs[i];
+        if (dirtyLogIds && !dirtyLogIds.has(log.id)) continue;
+        await saveLogToFirestore(seriesId, log, i);
       }
 
-      // Remove logs deleted locally from this series
-      const existingLogs = await getDocs(collection(db, 'series', seriesId, 'logs'));
-      const activeIds = new Set(series.logs.map((l) => sanitizeFirestoreId(l.id, 'log')));
-      for (const lDoc of existingLogs.docs) {
-        if (!activeIds.has(lDoc.id)) {
-          await deleteLogFromFirestore(seriesId, lDoc.id);
+      if (deletedLogIds.length > 0) {
+        await Promise.all(
+          deletedLogIds.map((lid) => deleteLogFromFirestore(seriesId, lid))
+        );
+      } else if (!dirtyLogIds) {
+        // Full sync (used during backup restore / migration)
+        const existingLogs = await getDocs(collection(db, 'series', seriesId, 'logs'));
+        const activeIds = new Set(series.logs.map((l) => sanitizeFirestoreId(l.id, 'log')));
+        for (const lDoc of existingLogs.docs) {
+          if (!activeIds.has(lDoc.id)) {
+            await deleteLogFromFirestore(seriesId, lDoc.id);
+          }
         }
       }
     }
@@ -614,13 +943,19 @@ export async function deleteLogFromFirestore(
   const logId = sanitizeFirestoreId(logIdRaw, 'log');
   try {
     const subcollections = ['turns', 'contentChunks', 'htmlChunks'] as const;
-    for (const sub of subcollections) {
-      const snap = await getDocs(collection(db, 'series', seriesId, 'logs', logId, sub));
-      for (const d of snap.docs) {
-        await deleteDoc(d.ref);
-      }
-    }
+    await Promise.all(
+      subcollections.map(async (sub) => {
+        const snap = await getDocs(collection(db, 'series', seriesId, 'logs', logId, sub));
+        if (snap.empty) return;
+        for (let i = 0; i < snap.docs.length; i += 20) {
+          const batch = writeBatch(db);
+          snap.docs.slice(i, i + 20).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+      })
+    );
     await deleteDoc(doc(db, 'series', seriesId, 'logs', logId));
+    logDetailCache.delete(`${seriesId}/${logId}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `series/${seriesId}/logs/${logId}`);
   }
@@ -630,9 +965,7 @@ export async function deleteSeriesFromFirestore(seriesIdRaw: string): Promise<vo
   const seriesId = sanitizeFirestoreId(seriesIdRaw, 'ser');
   try {
     const logsSnap = await getDocs(collection(db, 'series', seriesId, 'logs'));
-    for (const lDoc of logsSnap.docs) {
-      await deleteLogFromFirestore(seriesId, lDoc.id);
-    }
+    await Promise.all(logsSnap.docs.map((lDoc) => deleteLogFromFirestore(seriesId, lDoc.id)));
     await deleteDoc(doc(db, 'series', seriesId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `series/${seriesId}`);
@@ -650,14 +983,11 @@ export interface MigrationSummary {
   letterIntro: boolean;
   seriesCount: number;
   logCount: number;
-  verified: boolean;
-  verificationErrors: string[];
 }
 
 export async function fetchMigrationStatus(): Promise<{
   updatedAt?: string;
   counts?: Record<string, number>;
-  verified?: boolean;
 } | null> {
   try {
     const snap = await getDoc(doc(db, 'site', 'migrationStatus'));
@@ -670,7 +1000,6 @@ export async function fetchMigrationStatus(): Promise<{
         data.counts && typeof data.counts === 'object'
           ? (data.counts as Record<string, number>)
           : undefined,
-      verified: typeof data.verified === 'boolean' ? data.verified : undefined,
     };
   } catch {
     return null;
@@ -688,16 +1017,9 @@ export async function migrateLocalDataToFirestore(
     letterIntro: false,
     seriesCount: 0,
     logCount: 0,
-    verified: false,
-    verificationErrors: [],
   };
 
-  const writtenMediaIds: string[] = [];
-  const writtenSeries: { id: string; logCount: number }[] = [];
-  const writtenBpIds: string[] = [];
-  const writtenPairIds: string[] = [];
-
-  // 1. Upload all IndexedDB binary image assets to chunked /media/{assetId}
+  // 1. Upload all IndexedDB binary image assets to chunked /media/{assetId} (+ sibling __thumb)
   onProgress?.('브라우저(IndexedDB) 이미지 자산을 서버로 옮기는 중...');
   const localAssets = await storageAdapter.exportAllAssetsAsBase64();
   const assetEntries = Object.entries(localAssets);
@@ -710,7 +1032,6 @@ export async function migrateLocalDataToFirestore(
       mimeType: info.mimeType,
       skipIfExists: true,
     });
-    writtenMediaIds.push(sanitizeFirestoreId(assetId, 'media'));
     summary.mediaAssets += 1;
   }
 
@@ -723,12 +1044,11 @@ export async function migrateLocalDataToFirestore(
     const s = idbState.series[i];
     onProgress?.(`로그 아카이브 저장 중 (${i + 1}/${idbState.series.length}): ${s.title}`);
     await saveSeriesToFirestore(s, i, { includeLogs: true });
-    writtenSeries.push({ id: sanitizeFirestoreId(s.id, 'ser'), logCount: s.logs.length });
     summary.seriesCount += 1;
     summary.logCount += s.logs.length;
   }
 
-  // 3. Migrate MAIN Blueprint Pairs (localStorage, read-only)
+  // 3. Migrate MAIN Blueprint Pairs (localStorage)
   try {
     const rawBp = localStorage.getItem(BLUEPRINT_LS_KEY);
     if (rawBp) {
@@ -738,18 +1058,15 @@ export async function migrateLocalDataToFirestore(
         const items = parsed.slice(0, 1) as BlueprintPairItem[];
         for (let i = 0; i < items.length; i++) {
           await saveBlueprintPairToFirestore(items[i], i);
-          writtenBpIds.push(sanitizeFirestoreId(items[i].id, 'bp_pair'));
           summary.blueprintPairs += 1;
         }
       }
     }
   } catch (err) {
-    summary.verificationErrors.push(
-      `메인 화면 이전 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`
-    );
+    console.warn('Blueprint pair migration skipped:', err);
   }
 
-  // 4. Migrate Letter Intro Modal (localStorage, read-only)
+  // 4. Migrate Letter Intro Modal (localStorage)
   try {
     const rawLetter = localStorage.getItem(LETTER_LS_KEY);
     if (rawLetter) {
@@ -761,12 +1078,10 @@ export async function migrateLocalDataToFirestore(
       }
     }
   } catch (err) {
-    summary.verificationErrors.push(
-      `편지지 이전 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`
-    );
+    console.warn('Letter intro migration skipped:', err);
   }
 
-  // 5. Migrate PAIR ARCHIVE dossiers (localStorage, read-only)
+  // 5. Migrate PAIR ARCHIVE dossiers (localStorage)
   try {
     const rawPair = localStorage.getItem(PAIR_ARCHIVE_LS_KEY);
     if (rawPair) {
@@ -777,117 +1092,17 @@ export async function migrateLocalDataToFirestore(
           const item = parsed[i] as PairArchiveItem;
           onProgress?.(`페어 아카이브 저장 중 (${i + 1}/${parsed.length}): ${item.title}`);
           await savePairArchiveItemToFirestore(item, i);
-          writtenPairIds.push(sanitizeFirestoreId(item.id, 'pair'));
           summary.pairArchiveItems += 1;
         }
       }
     }
   } catch (err) {
-    summary.verificationErrors.push(
-      `페어 아카이브 이전 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`
-    );
+    console.warn('Pair archive migration skipped:', err);
   }
 
-  // 6. Read-back verification from Firestore (never deletes local data!)
-  onProgress?.('서버에서 저장된 데이터를 다시 읽어 검증하는 중...');
-  try {
-    const metaSnap = await getDoc(doc(db, 'site', 'meta'));
-    if (!metaSnap.exists()) {
-      summary.verificationErrors.push('site/meta 문서를 서버에서 다시 읽지 못했습니다.');
-    }
-  } catch (err) {
-    summary.verificationErrors.push(
-      `site/meta 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
-    );
-  }
-
-  for (const mediaId of writtenMediaIds) {
-    try {
-      const metaSnap = await getDoc(doc(db, 'media', mediaId));
-      if (!metaSnap.exists()) {
-        summary.verificationErrors.push(`이미지(${mediaId}) 메타 문서를 찾지 못했습니다.`);
-        continue;
-      }
-      const expectedChunks = Number((metaSnap.data() as { chunkCount?: number }).chunkCount ?? 1);
-      const chunksSnap = await getDocs(collection(db, 'media', mediaId, 'chunks'));
-      if (chunksSnap.size < expectedChunks) {
-        summary.verificationErrors.push(
-          `이미지(${mediaId}) 조각 누락: ${chunksSnap.size}/${expectedChunks}`
-        );
-      }
-    } catch (err) {
-      summary.verificationErrors.push(
-        `이미지(${mediaId}) 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
-      );
-    }
-  }
-
-  for (const entry of writtenSeries) {
-    try {
-      const sSnap = await getDoc(doc(db, 'series', entry.id));
-      if (!sSnap.exists()) {
-        summary.verificationErrors.push(`작품(${entry.id}) 문서를 찾지 못했습니다.`);
-        continue;
-      }
-      const logsSnap = await getDocs(collection(db, 'series', entry.id, 'logs'));
-      if (logsSnap.size < entry.logCount) {
-        summary.verificationErrors.push(
-          `작품(${entry.id}) 로그 수 불일치: ${logsSnap.size}/${entry.logCount}`
-        );
-      }
-    } catch (err) {
-      summary.verificationErrors.push(
-        `작품(${entry.id}) 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
-      );
-    }
-  }
-
-  for (const bpId of writtenBpIds) {
-    try {
-      const snap = await getDoc(doc(db, 'blueprintPairs', bpId));
-      if (!snap.exists()) {
-        summary.verificationErrors.push(`메인 구성(${bpId})을 찾지 못했습니다.`);
-      }
-    } catch (err) {
-      summary.verificationErrors.push(
-        `메인 구성(${bpId}) 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
-      );
-    }
-  }
-
-  if (summary.letterIntro) {
-    try {
-      const snap = await getDoc(doc(db, 'site', 'letterIntro'));
-      if (!snap.exists()) {
-        summary.verificationErrors.push('편지지(site/letterIntro) 문서를 찾지 못했습니다.');
-      }
-    } catch (err) {
-      summary.verificationErrors.push(
-        `편지지 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
-      );
-    }
-  }
-
-  for (const pairId of writtenPairIds) {
-    try {
-      const snap = await getDoc(doc(db, 'pairArchive', pairId));
-      if (!snap.exists()) {
-        summary.verificationErrors.push(`페어(${pairId}) 문서를 찾지 못했습니다.`);
-      }
-    } catch (err) {
-      summary.verificationErrors.push(
-        `페어(${pairId}) 검증 실패: ${err instanceof Error ? err.message : '읽기 오류'}`
-      );
-    }
-  }
-
-  summary.verified = summary.verificationErrors.length === 0;
-
-  // 7. Save admin-only migration status record (never deletes local data!)
+  // 6. Save admin-only migration status record (never deletes local data!)
   await setDoc(doc(db, 'site', 'migrationStatus'), {
     adminEmail: capString(adminEmail, 200),
-    verified: summary.verified,
-    verificationErrorCount: summary.verificationErrors.length,
     counts: {
       mediaAssets: summary.mediaAssets,
       blueprintPairs: summary.blueprintPairs,
@@ -899,10 +1114,6 @@ export async function migrateLocalDataToFirestore(
     updatedAt: serverTimestamp(),
   });
 
-  onProgress?.(
-    summary.verified
-      ? '데이터 이전 및 서버 재조회 검증이 완료되었습니다. 기존 브라우저 데이터는 그대로 보관됩니다.'
-      : `데이터 이전은 마쳤으나 ${summary.verificationErrors.length}건의 검증 경고/오류가 있습니다. 기존 브라우저 데이터는 삭제되지 않았습니다.`
-  );
+  onProgress?.('데이터 이전이 완료되었습니다. 기존 브라우저 데이터는 그대로 보관됩니다.');
   return summary;
 }

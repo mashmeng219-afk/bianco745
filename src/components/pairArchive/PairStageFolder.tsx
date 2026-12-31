@@ -13,6 +13,7 @@ import {
 import { PAIR_THEME_PRESETS, PairArchiveItem, PairObjects } from '../../pairArchive/types';
 import { PairInlineEdit } from './PairInlineEdit';
 import { PairImageUploadSlot } from './PairImageUploadSlot';
+import { useResolvedFsMedia } from '../../hooks/useLazyMediaUrl';
 import {
   BrassBinderClip,
   PostalRoundStamp,
@@ -73,6 +74,14 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
   const prevIdx = (activeIndex - 1 + total) % total;
   const nextIdx = (activeIndex + 1) % total;
 
+  // Resolve folder collage decorative images as lightweight thumbnails
+  const tapeUrl = useResolvedFsMedia(objects.tapeImage, 'thumb');
+  const folderBgUrl = useResolvedFsMedia(objects.folderImage, 'thumb');
+  const clipUrl = useResolvedFsMedia(objects.clipImage, 'thumb');
+  const documentBgUrl = useResolvedFsMedia(objects.documentImage, 'thumb');
+  const memoUrl = useResolvedFsMedia(objects.memoImage, 'thumb');
+  const receiptUrl = useResolvedFsMedia(objects.receiptImage, 'thumb');
+
   const handlePointerDown = (e: React.PointerEvent) => {
     if (editing || transitionPhase !== 'idle') return;
     if ((e.target as HTMLElement).closest('button, input, textarea, label')) return;
@@ -128,7 +137,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       style={{ backgroundColor: theme.deskBg }}
-      className="relative w-full min-h-[calc(100vh-3.5rem)] flex flex-col justify-between transition-colors duration-700 overflow-x-clip overflow-y-hidden select-none"
+      className="relative w-full min-h-[calc(100dvh-3.5rem)] flex flex-col justify-between transition-colors duration-700 overflow-x-clip overflow-y-hidden select-none"
     >
       {/* Tactile Desk Lighting & Subtle SVG Paper Grain Noise Overlay */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 pair-desk-vignette z-0" />
@@ -166,7 +175,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
             <button
               type="button"
               onClick={onOpenThemePopover}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium tracking-[0.04em] border border-[#F3EDE3]/24 text-[#F3EDE3]/90 hover:border-[#F3EDE3]/65 hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-1.5 text-[11px] font-medium tracking-[0.04em] border border-[#F3EDE3]/24 text-[#F3EDE3]/90 hover:border-[#F3EDE3]/65 hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Palette className="w-3.5 h-3.5" />
               <span>테마 · 색상</span>
@@ -175,7 +184,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
             <button
               type="button"
               onClick={onOpenObjectsDrawer}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium tracking-[0.04em] border border-[#F3EDE3]/24 text-[#F3EDE3]/90 hover:border-[#F3EDE3]/65 hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-1.5 text-[11px] font-medium tracking-[0.04em] border border-[#F3EDE3]/24 text-[#F3EDE3]/90 hover:border-[#F3EDE3]/65 hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <ImagePlus className="w-3.5 h-3.5" />
               <span>오브젝트 PNG</span>
@@ -184,7 +193,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
             <button
               type="button"
               onClick={onToggleEditing}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold tracking-[0.04em] border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-1.5 text-[11px] font-semibold tracking-[0.04em] border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 editing
                   ? 'bg-[#F3EDE3] border-[#F3EDE3] text-[#1D1714]'
                   : 'border-[#F3EDE3]/24 text-[#F3EDE3]/90 hover:border-[#F3EDE3]/65 hover:bg-white/5'
@@ -198,7 +207,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
               type="button"
               onClick={onAddPair}
               style={{ backgroundColor: theme.accentColor, borderColor: theme.accentColor }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.04em] border text-[#F5EFE7] hover:brightness-110 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.04em] border text-[#F5EFE7] hover:brightness-110 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>새 페어 추가</span>
@@ -210,7 +219,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
                 onClick={() => setConfirmDelete((v) => !v)}
                 title="현재 페어 삭제"
                 aria-label="현재 페어 삭제"
-                className="inline-flex items-center justify-center p-1.5 border border-[#F3EDE3]/20 text-[#F3EDE3]/65 hover:text-[#FCA5A5] hover:border-[#FCA5A5]/60 transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-1.5 border border-[#F3EDE3]/20 text-[#F3EDE3]/65 hover:text-[#FCA5A5] hover:border-[#FCA5A5]/60 transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -296,10 +305,12 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
             <div className="absolute left-0 inset-y-0 w-1.5 bg-black/14" />
             {/* String tie seal on right edge */}
             <div className="absolute right-[18%] top-[34%]">
-              {objects.tapeImage ? (
+              {tapeUrl ? (
                 <img
-                  src={objects.tapeImage}
+                  src={tapeUrl}
                   alt="봉투 실링"
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-14 h-auto object-contain drop-shadow"
                 />
@@ -318,10 +329,12 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
             className="relative w-[96%] sm:w-[88%] md:w-[74%] lg:w-[68%] md:-translate-x-[10%] min-h-[430px] sm:min-h-[485px] lg:min-h-[505px] rounded-[6px] pair-folder-shadow transition-transform duration-500 group-hover:-translate-y-1 z-[8]"
           >
             {/* Custom folderImage override if user uploads their own folder PNG */}
-            {objects.folderImage ? (
+            {folderBgUrl ? (
               <img
-                src={objects.folderImage}
+                src={folderBgUrl}
                 alt="서류철 배경"
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover rounded-[6px] pointer-events-none"
               />
@@ -350,10 +363,12 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
 
             {/* Brass Binder Clip clamped cleanly on lower-left folder edge */}
             <div className="hidden sm:block absolute -left-8 bottom-[14%] z-30 transition-transform duration-300 group-hover:-rotate-3">
-              {objects.clipImage ? (
+              {clipUrl ? (
                 <img
-                  src={objects.clipImage}
+                  src={clipUrl}
                   alt="클립"
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-16 h-auto object-contain drop-shadow-[3px_6px_8px_rgba(0,0,0,0.45)]"
                 />
@@ -388,11 +403,13 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
               className="relative md:absolute md:left-[21%] md:right-[5%] md:top-[6%] md:bottom-[4%] m-3 sm:m-5 md:m-0 rounded-[2px] pair-paper-shadow p-4 sm:p-6 flex flex-col justify-between text-[#26201A] rotate-[-0.4deg] z-[15] overflow-visible"
             >
               {/* Subtle torn-paper background texture when user keeps default dark-bg torn sheet */}
-              {objects.documentImage && !isDarkBgDoc && (
+              {documentBgUrl && !isDarkBgDoc && (
                 <img
-                  src={objects.documentImage}
+                  src={documentBgUrl}
                   alt=""
                   aria-hidden="true"
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-85"
                 />
@@ -427,6 +444,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
                       darkSurface={false}
                       emptyLabel="Fig.01"
                       allowClickInReadMode={false}
+                      mediaVariant="thumb"
                       className="w-full h-full"
                     />
                     <span className="pointer-events-none absolute bottom-2 left-2 px-1.5 py-0.5 bg-[#F3EDE3]/92 text-[#2A221B] font-serif text-[9px] tracking-[0.04em] shadow-sm">
@@ -456,6 +474,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
                       darkSurface={false}
                       emptyLabel="Fig.02"
                       allowClickInReadMode={false}
+                      mediaVariant="thumb"
                       className="w-full h-full"
                     />
                     <span className="pointer-events-none absolute bottom-2 left-2 px-1.5 py-0.5 bg-[#F3EDE3]/92 text-[#2A221B] font-serif text-[9px] tracking-[0.04em] shadow-sm">
@@ -502,12 +521,14 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
 
           {/* ===== Right Overlapping Torn Memo Note (Uses Attached Real Paper Asset via Safe Blend) ===== */}
           <div className="hidden lg:block absolute right-[13%] top-[24%] w-[158px] aspect-[3/4.1] rotate-[1.5deg] z-[22] transition-transform duration-500 group-hover:translate-y-1.5 group-hover:rotate-[3deg]">
-            {objects.memoImage ? (
+            {memoUrl ? (
               isDefaultKraftMemo ? (
                 <div className="relative w-full h-full bg-[#EFE8DA] pair-object-shadow overflow-hidden p-1">
                   <img
-                    src={objects.memoImage}
+                    src={memoUrl}
                     alt="겹쳐진 메모지"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover mix-blend-multiply scale-[1.18]"
                   />
@@ -525,8 +546,10 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
                 </div>
               ) : (
                 <img
-                  src={objects.memoImage}
+                  src={memoUrl}
                   alt="메모지 오브제"
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain drop-shadow-[4px_10px_18px_rgba(0,0,0,0.42)]"
                 />
@@ -546,10 +569,12 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
             style={{ backgroundColor: '#F4EFE4' }}
             className="hidden md:flex flex-col absolute right-[5.5%] lg:right-[6%] top-[19%] w-[148px] lg:w-[162px] pair-object-shadow p-3.5 text-[#2B231D] rotate-[-1.8deg] z-[25] transition-transform duration-500 group-hover:translate-x-1 group-hover:-rotate-[0.5deg]"
           >
-            {objects.receiptImage ? (
+            {receiptUrl ? (
               <img
-                src={objects.receiptImage}
+                src={receiptUrl}
                 alt="영수증 오브제"
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-full aspect-[3/4.2] object-cover"
               />
@@ -626,19 +651,19 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
       </div>
 
       {/* ===== Bottom Slider Dots & Direct Open Button ===== */}
-      <div className="relative z-30 w-full max-w-[1380px] mx-auto px-5 sm:px-10 pb-6 pt-3 flex flex-wrap items-center justify-between gap-4">
+      <div className="relative z-30 w-full max-w-[1380px] mx-auto px-4 sm:px-10 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] flex flex-wrap items-center justify-between gap-3 sm:gap-4">
         {/* Mobile arrows + clickable pair index tabs */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
           <button
             type="button"
             onClick={() => onChangeIndex(prevIdx, 'prev')}
             aria-label="이전 페어"
-            className="sm:hidden w-9 h-9 flex items-center justify-center border border-[#F3EDE3]/28 text-[#F3EDE3] cursor-pointer"
+            className="sm:hidden w-11 h-11 shrink-0 flex items-center justify-center border border-[#F3EDE3]/28 text-[#F3EDE3] cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto max-w-[230px] sm:max-w-md py-1">
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto max-w-[175px] sm:max-w-md py-1">
             {pairs.map((p, idx) => {
               const isAct = idx === activeIndex;
               return (
@@ -648,7 +673,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
                   onClick={() =>
                     onChangeIndex(idx, idx > activeIndex ? 'next' : 'prev')
                   }
-                  className={`flex items-center gap-1.5 px-2.5 py-1 font-ibm-mono text-[10px] tracking-[0.12em] uppercase transition-all cursor-pointer whitespace-nowrap shrink-0 border-b-2 ${
+                  className={`flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-2.5 py-1 font-ibm-mono text-[10px] tracking-[0.12em] uppercase transition-all cursor-pointer whitespace-nowrap shrink-0 border-b-2 ${
                     isAct
                       ? 'border-[#F3EDE3] text-[#F3EDE3] font-semibold'
                       : 'border-transparent text-[#F3EDE3]/50 hover:text-[#F3EDE3]/85'
@@ -669,7 +694,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
             type="button"
             onClick={() => onChangeIndex(nextIdx, 'next')}
             aria-label="다음 페어"
-            className="sm:hidden w-9 h-9 flex items-center justify-center border border-[#F3EDE3]/28 text-[#F3EDE3] cursor-pointer"
+            className="sm:hidden w-11 h-11 shrink-0 flex items-center justify-center border border-[#F3EDE3]/28 text-[#F3EDE3] cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -685,7 +710,7 @@ export const PairStageFolder: React.FC<PairStageFolderProps> = ({
             onClick={onOpenFolder}
             disabled={transitionPhase !== 'idle'}
             style={{ backgroundColor: '#F3EDE3', color: '#1E1713' }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-[11px] font-semibold tracking-[0.06em] hover:brightness-95 transition-all cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-4 py-2 text-[11px] font-semibold tracking-[0.06em] hover:brightness-95 transition-all cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>파일 열기</span>

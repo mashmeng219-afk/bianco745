@@ -222,7 +222,7 @@ export interface StorageAdapter {
     name: string;
   }>;
   getAssetBlob: (assetId: string) => Promise<Blob | null>;
-  getAssetUrl: (assetId: string) => Promise<string | null>;
+  getAssetUrl: (assetId: string, options?: { variant?: 'thumb' | 'full' }) => Promise<string | null>;
   deleteAsset: (assetId: string) => Promise<void>;
   listAssetIds: () => Promise<string[]>;
   exportAllAssetsAsBase64: () => Promise<Record<string, { mimeType: string; name: string; dataUrl: string }>>;

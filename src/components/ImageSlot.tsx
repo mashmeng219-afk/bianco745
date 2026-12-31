@@ -5,7 +5,11 @@ import { extractAssetIdsFromFileOrEvent, storageAdapter } from '../modules/stora
 
 const DEFAULT_CROP: ImageCrop = { zoom: 1, panX: 0, panY: 0 };
 
-export function useResolvedImageUrl(image?: ImageSlotValue): string | null {
+export function useResolvedImageUrl(
+  image?: ImageSlotValue,
+  options?: { variant?: 'thumb' | 'full' }
+): string | null {
+  const variant = options?.variant ?? 'full';
   const [url, setUrl] = useState<string | null>(image?.fallbackSrc ?? null);
 
   useEffect(() => {
@@ -16,7 +20,7 @@ export function useResolvedImageUrl(image?: ImageSlotValue): string | null {
     }
     if (image.assetId) {
       storageAdapter
-        .getAssetUrl(image.assetId)
+        .getAssetUrl(image.assetId, { variant })
         .then((resolved) => {
           if (active) setUrl(resolved ?? image.fallbackSrc ?? null);
         })
@@ -29,7 +33,7 @@ export function useResolvedImageUrl(image?: ImageSlotValue): string | null {
     return () => {
       active = false;
     };
-  }, [image?.assetId, image?.fallbackSrc]);
+  }, [image?.assetId, image?.fallbackSrc, variant]);
 
   return url;
 }
@@ -63,6 +67,7 @@ interface ImageSlotProps {
   defaultPosition?: { x: number; y: number };
   onImageClick?: (e?: React.MouseEvent<HTMLDivElement>) => void;
   maxDimension?: number;
+  mediaVariant?: 'thumb' | 'full';
 }
 
 export const ImageSlot: React.FC<ImageSlotProps> = ({
@@ -79,9 +84,10 @@ export const ImageSlot: React.FC<ImageSlotProps> = ({
   objectFit = 'cover',
   defaultPosition,
   onImageClick,
-  maxDimension = 2000,
+  maxDimension = 1600,
+  mediaVariant = 'full',
 }) => {
-  const resolvedUrl = useResolvedImageUrl(value);
+  const resolvedUrl = useResolvedImageUrl(value, { variant: mediaVariant });
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -215,6 +221,8 @@ export const ImageSlot: React.FC<ImageSlotProps> = ({
           <img
             src={resolvedUrl}
             alt={alt}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             style={cropToStyle(value?.crop, defaultPosition)}
             className={`w-full h-full ${

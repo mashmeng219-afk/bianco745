@@ -13,6 +13,7 @@ import {
 } from '../types';
 import {
   extractFsMediaId,
+  generateThumbnailDataUrl,
   isFsMediaRef,
   resolveFsMediaUrl,
   uploadDataUrlToFsMedia,
@@ -105,7 +106,7 @@ async function processImageFile(
     return { blob: file, mimeType: file.type, name: file.name };
   }
 
-  const maxDimension = Math.min(Math.max(1, options?.maxDimension ?? 1600), 1600);
+  const maxDimension = options?.maxDimension ?? 1600;
   const quality = options?.quality ?? 0.84;
 
   return new Promise((resolve) => {
@@ -250,23 +251,40 @@ export const storageAdapter: StorageAdapter = {
     });
   },
 
-  async getAssetUrl(assetId) {
+  async getAssetUrl(assetId, options) {
+    const variant = options?.variant ?? 'full';
     const cleanId = isFsMediaRef(assetId) ? extractFsMediaId(assetId) : assetId;
-    if (blobUrlCache.has(cleanId)) {
-      return blobUrlCache.get(cleanId)!;
+    const cacheKey = variant === 'thumb' ? `${cleanId}__thumb` : cleanId;
+
+    if (blobUrlCache.has(cacheKey)) {
+      return blobUrlCache.get(cacheKey)!;
     }
+
     if (!isFsMediaRef(assetId)) {
       const blob = await storageAdapter.getAssetBlob(cleanId);
       if (blob) {
+        if (variant === 'thumb') {
+          try {
+            const dataUrl = await blobToDataUrl(blob);
+            const thumb = await generateThumbnailDataUrl(dataUrl);
+            if (thumb) {
+              blobUrlCache.set(cacheKey, thumb);
+              return thumb;
+            }
+          } catch {
+            // Fall through to full blob URL
+          }
+        }
         const url = URL.createObjectURL(blob);
         blobUrlCache.set(cleanId, url);
         return url;
       }
     }
-    // Guest browser or cloud-only asset fallback -> fetch chunked image from Firestore
-    const remoteUrl = await resolveFsMediaUrl(cleanId);
+
+    // Guest browser or cloud-only asset fallback -> fetch thumb/full from Firestore + IDB cache
+    const remoteUrl = await resolveFsMediaUrl(cleanId, { variant });
     if (remoteUrl) {
-      blobUrlCache.set(cleanId, remoteUrl);
+      blobUrlCache.set(cacheKey, remoteUrl);
       return remoteUrl;
     }
     return null;

@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Gamepad2, SlidersHorizontal } from 'lucide-r
 import { BlueprintPairItem, StageObjectItem } from '../data/pairs';
 import { processImageToLineArt } from '../utils/lineArtProcessor';
 import { CatLoader } from './CatLoader';
+import { useResolvedFsMedia } from '../hooks/useLazyMediaUrl';
 
 interface StageCanvasProps {
   pairs: BlueprintPairItem[];
@@ -36,19 +37,25 @@ const ProcessedObjectView: React.FC<ProcessedObjectViewProps> = ({
   onPointerDownDrag,
 }) => {
   const effectiveInk = obj.inkColor || defaultInkColor;
-  const [processedSrc, setProcessedSrc] = useState<string>(obj.src);
-  const [isReady, setIsReady] = useState(obj.renderMode === 'original');
+  const resolvedSrc = useResolvedFsMedia(obj.src, 'full');
+  const [processedSrc, setProcessedSrc] = useState<string>(resolvedSrc ?? '');
+  const [isReady, setIsReady] = useState(obj.renderMode === 'original' && Boolean(resolvedSrc));
 
   useEffect(() => {
+    if (!resolvedSrc) {
+      setProcessedSrc('');
+      setIsReady(false);
+      return;
+    }
     if (obj.renderMode === 'original') {
-      setProcessedSrc(obj.src);
+      setProcessedSrc(resolvedSrc);
       setIsReady(true);
       return;
     }
 
     let alive = true;
     setIsReady(false);
-    processImageToLineArt(obj.src, {
+    processImageToLineArt(resolvedSrc, {
       mode: obj.lineArtMode,
       strength: obj.strength,
       contrast: obj.contrast,
@@ -62,14 +69,14 @@ const ProcessedObjectView: React.FC<ProcessedObjectViewProps> = ({
       })
       .catch(() => {
         if (!alive) return;
-        setProcessedSrc(obj.src);
+        setProcessedSrc(resolvedSrc);
         setIsReady(true);
       });
 
     return () => {
       alive = false;
     };
-  }, [obj.src, obj.renderMode, obj.lineArtMode, obj.strength, obj.contrast, effectiveInk]);
+  }, [resolvedSrc, obj.renderMode, obj.lineArtMode, obj.strength, obj.contrast, effectiveInk]);
 
   const widthPct = Math.round(Math.min(72, Math.max(12, 34 * obj.scale)));
 
@@ -104,21 +111,26 @@ const ProcessedObjectView: React.FC<ProcessedObjectViewProps> = ({
           <CatLoader variant="inline" size="sm" label="" inkColor={effectiveInk} />
         </div>
       )}
-      <img
-        src={processedSrc}
-        alt={obj.name}
-        draggable={false}
-        referrerPolicy="no-referrer"
-        style={{
-          filter:
-            obj.renderMode === 'lineart'
-              ? 'url(#blueprint-ink-jitter) drop-shadow(0 6px 12px rgba(29, 78, 216, 0.08))'
-              : 'drop-shadow(0 14px 24px rgba(15, 23, 42, 0.16))',
-        }}
-        className={`w-full h-auto block object-contain ${
-          obj.renderMode === 'lineart' ? 'mix-blend-multiply' : ''
-        }`}
-      />
+      {processedSrc ? (
+        <img
+          src={processedSrc}
+          alt={obj.name}
+          draggable={false}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          style={{
+            filter:
+              obj.renderMode === 'lineart'
+                ? 'url(#blueprint-ink-jitter) drop-shadow(0 6px 12px rgba(29, 78, 216, 0.08))'
+                : 'drop-shadow(0 14px 24px rgba(15, 23, 42, 0.16))',
+          }}
+          className={`w-full h-auto block object-contain ${
+            obj.renderMode === 'lineart' ? 'mix-blend-multiply' : ''
+          }`}
+        />
+      ) : (
+        <div className="w-full aspect-square skeleton-shimmer-light rounded-sm" aria-hidden="true" />
+      )}
       {selected && draggable && (
         <span className="pointer-events-none absolute -top-6 left-0 px-1.5 py-0.5 bg-[#1E3A8A] text-[#F7F6F2] font-ibm-mono text-[9px] tracking-[0.08em] whitespace-nowrap">
           {obj.name}
@@ -232,7 +244,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       onPointerMove={handleStagePointerMove}
       onPointerUp={handleStagePointerUp}
       onPointerCancel={handleStagePointerUp}
-      className="relative w-full min-h-[calc(100vh-3.5rem)] bg-[#F7F6F2] text-[#1E3A8A] flex flex-col justify-between overflow-x-clip overflow-y-hidden select-none"
+      className="relative w-full min-h-[calc(100dvh-3.5rem)] bg-[#F7F6F2] text-[#1E3A8A] flex flex-col justify-between overflow-x-clip overflow-y-hidden select-none"
     >
       {/* Hidden SVG filters: paper grain, fountain-pen micro jitter & brush-distorted gothic text */}
       <svg className="sr-only" aria-hidden="true" width="0" height="0">
@@ -323,7 +335,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                 backgroundColor: studioOpen ? pair.inkColor : 'transparent',
                 color: studioOpen ? '#F7F6F2' : pair.inkColor,
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border font-ibm-mono text-[10px] font-medium tracking-[0.1em] uppercase transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-1.5 border font-ibm-mono text-[10px] font-medium tracking-[0.1em] uppercase transition-colors cursor-pointer whitespace-nowrap"
             >
               <SlidersHorizontal className="w-3 h-3" />
               <span>{studioOpen ? '스튜디오 닫기' : '오브젝트 스튜디오'}</span>
@@ -507,7 +519,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       </div>
 
       {/* ===== BOTTOM: Hand-Drawn Broken Horizontal Ink Line + Tiny Index / 100% / Entry Trigger ===== */}
-      <footer className="relative z-30 w-full max-w-[1380px] mx-auto px-6 sm:px-10 pb-6 sm:pb-7 pt-2">
+      <footer className="relative z-30 w-full max-w-[1380px] mx-auto px-4 sm:px-10 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-7">
         {/* Hand-drawn broken fountain-pen horizontal line */}
         <svg
           aria-hidden="true"
@@ -531,17 +543,17 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           className="mt-2.5 flex flex-wrap items-center justify-between gap-4 font-ibm-mono text-[10px] tracking-[0.18em] uppercase tabular-nums"
         >
           {/* Left: Pair dots / switcher (including mobile arrows) */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 sm:gap-3">
             <button
               type="button"
               onClick={() => onChangeIndex(prevIdx, 'prev')}
               aria-label="이전 페어"
-              className="sm:hidden p-1 opacity-75 hover:opacity-100 cursor-pointer"
+              className="sm:hidden min-w-[44px] min-h-[44px] flex items-center justify-center opacity-75 hover:opacity-100 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1 sm:gap-3">
               {pairs.map((p, idx) => {
                 const isAct = idx === activeIndex;
                 return (
@@ -549,7 +561,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                     key={p.id}
                     type="button"
                     onClick={() => onChangeIndex(idx, idx > activeIndex ? 'next' : 'prev')}
-                    className={`cursor-pointer transition-opacity whitespace-nowrap ${
+                    className={`min-w-[36px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center cursor-pointer transition-opacity whitespace-nowrap ${
                       isAct
                         ? 'opacity-100 font-semibold underline underline-offset-4'
                         : 'opacity-45 hover:opacity-85'
@@ -565,7 +577,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               type="button"
               onClick={() => onChangeIndex(nextIdx, 'next')}
               aria-label="다음 페어"
-              className="sm:hidden p-1 opacity-75 hover:opacity-100 cursor-pointer"
+              className="sm:hidden min-w-[44px] min-h-[44px] flex items-center justify-center opacity-75 hover:opacity-100 cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -590,7 +602,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                   backgroundColor: miniGameOpen ? pair.inkColor : '#F7F6F2',
                   color: miniGameOpen ? '#F7F6F2' : pair.inkColor,
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 border font-ibm-mono text-[10px] font-semibold tracking-[0.1em] uppercase transition-colors cursor-pointer whitespace-nowrap hover:opacity-90"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 border font-ibm-mono text-[10px] font-semibold tracking-[0.1em] uppercase transition-colors cursor-pointer whitespace-nowrap hover:opacity-90"
               >
                 <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
                 <span>{miniGameOpen ? 'CLOSE' : 'MINI GAME'}</span>

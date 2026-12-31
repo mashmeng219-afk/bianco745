@@ -246,17 +246,36 @@ export const CatLoader: React.FC<CatLoaderProps> = ({
     };
   }, [inkColor]);
 
-  // Step through the 4 running poses at a crisp editorial pace (~115ms per frame)
+  // Step through the 4 running poses at a crisp editorial pace (~115ms per frame), paused when tab is hidden
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) {
       setFrameIdx(2);
       return;
     }
-    const timer = window.setInterval(() => {
-      setFrameIdx((prev) => (prev + 1) % 4);
-    }, 115);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const start = () => {
+      if (timer !== null || document.hidden) return;
+      timer = window.setInterval(() => {
+        setFrameIdx((prev) => (prev + 1) % 4);
+      }, 115);
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const catWidthClass =

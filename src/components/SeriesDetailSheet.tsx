@@ -36,6 +36,10 @@ import {
 import { ImageSlot } from './ImageSlot';
 import { LogJsonImportModal } from './LogJsonImportModal';
 import { TurnLogViewer } from './TurnLogViewer';
+import {
+  fetchLogDetailFromFirestore,
+  logNeedsDetailFetch,
+} from '../firebase/archiveRepo';
 import nauticalChartClean from '../assets/images/nautical_chart_clean.jpg';
 import archivalPaperGrain from '../assets/images/archival_paper_grain_1798547951647.jpg';
 import creasedDossierPaper from '../assets/images/creased_dossier_paper_1798547179196.jpg';
@@ -93,7 +97,7 @@ const AttachedImageThumb: React.FC<{
       return;
     }
     storageAdapter
-      .getAssetUrl(assetId)
+      .getAssetUrl(assetId, { variant: editable ? 'thumb' : 'full' })
       .then((resolved) => {
         if (!alive) return;
         if (resolved) {
@@ -112,7 +116,7 @@ const AttachedImageThumb: React.FC<{
     return () => {
       alive = false;
     };
-  }, [assetId]);
+  }, [assetId, editable]);
 
   if (!editable) {
     /* Reader Mode: Enlarged tactile archival photo plate with cobalt masking tape & click-to-zoom */
@@ -136,6 +140,8 @@ const AttachedImageThumb: React.FC<{
             <img
               src={url}
               alt={`첨부 이미지 ${index + 1}`}
+              loading="lazy"
+              decoding="async"
               className="w-full max-h-[680px] object-contain block mx-auto"
             />
           ) : (
@@ -159,6 +165,8 @@ const AttachedImageThumb: React.FC<{
           <img
             src={url}
             alt={`첨부 이미지 ${index + 1}`}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover"
           />
         ) : (
@@ -403,10 +411,46 @@ export const SeriesDetailSheet: React.FC<SeriesDetailSheetProps> = ({
   const galleryImgInputRef = useRef<HTMLInputElement>(null);
   const turnSaveActionRef = useRef<(() => boolean) | null>(null);
 
-  const activeLog = useMemo(
+  const [hydratedLogs, setHydratedLogs] = useState<Record<string, SeriesLog>>({});
+  const [loadingLogId, setLoadingLogId] = useState<string | null>(null);
+
+  const rawActiveLog = useMemo(
     () => sortedLogs.find((l) => l.id === selectedLogId) ?? sortedLogs[0],
     [sortedLogs, selectedLogId]
   );
+
+  const activeLog = useMemo(() => {
+    if (!rawActiveLog) return undefined;
+    const cached = hydratedLogs[rawActiveLog.id];
+    if (cached && logNeedsDetailFetch(rawActiveLog)) {
+      return {
+        ...rawActiveLog,
+        ...cached,
+      };
+    }
+    return rawActiveLog;
+  }, [rawActiveLog, hydratedLogs]);
+
+  // Lazy-fetch heavy contentChunks/htmlChunks/turns ONLY when this specific log is opened
+  useEffect(() => {
+    if (!rawActiveLog || !logNeedsDetailFetch(rawActiveLog)) return;
+    if (hydratedLogs[rawActiveLog.id]) return;
+    let alive = true;
+    setLoadingLogId(rawActiveLog.id);
+    fetchLogDetailFromFirestore(series.id, rawActiveLog.id)
+      .then((detail) => {
+        if (!alive) return;
+        if (detail) {
+          setHydratedLogs((prev) => ({ ...prev, [rawActiveLog.id]: detail }));
+        }
+      })
+      .finally(() => {
+        if (alive) setLoadingLogId((cur) => (cur === rawActiveLog.id ? null : cur));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [series.id, rawActiveLog?.id]);
 
   const buildSnapshotFromLog = (log: SeriesLog): DraftSnapshot => ({
     volume:
@@ -440,7 +484,7 @@ export const SeriesDetailSheet: React.FC<SeriesDetailSheetProps> = ({
     if (activeLog) {
       hydrateDraftFromLog(activeLog);
     }
-  }, [activeLog?.id]);
+  }, [activeLog?.id, activeLog?.content, activeLog?.html, loadingLogId]);
 
   useEffect(() => {
     if (!canEdit) {
@@ -963,7 +1007,7 @@ export const SeriesDetailSheet: React.FC<SeriesDetailSheetProps> = ({
           }}
         >
           {/* Compact Top Archival Ribbon */}
-          <div className="shrink-0 z-30 bg-[#080C15] border-b border-[#4680FF]/55 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
+          <div className="shrink-0 z-30 bg-[#080C15] border-b border-[#4680FF]/55 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 sm:pt-2.5 flex items-center justify-between gap-3 sm:gap-4">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="px-2 py-0.5 bg-[#4680FF] text-[#F5F5F2] font-mono text-[10px] font-bold tracking-[0.1em] shrink-0">
                 {series.code}
@@ -1002,7 +1046,7 @@ export const SeriesDetailSheet: React.FC<SeriesDetailSheetProps> = ({
                     setImportInitialFile(null);
                     setImportModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 border border-[#F5F5F2]/30 text-[#F5F5F2] text-[10.5px] font-bold hover:bg-[#4680FF] hover:border-[#4680FF] cursor-pointer transition-colors"
+                  className="inline-flex items-center justify-center gap-1 min-h-[44px] sm:min-h-0 px-2.5 py-1 border border-[#F5F5F2]/30 text-[#F5F5F2] text-[10.5px] font-bold hover:bg-[#4680FF] hover:border-[#4680FF] cursor-pointer transition-colors"
                   title="JSON 로그 가져오기"
                 >
                   <Upload className="w-3 h-3" />
@@ -1012,7 +1056,7 @@ export const SeriesDetailSheet: React.FC<SeriesDetailSheetProps> = ({
               <button
                 type="button"
                 onClick={() => requestActionWithDirtyCheck({ type: 'close' })}
-                className="inline-flex items-center gap-1 px-3 py-1 bg-[#F5F5F2] text-[#0B0B0D] text-[11px] font-bold hover:bg-[#4680FF] hover:text-[#F5F5F2] cursor-pointer transition-colors"
+                className="inline-flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 px-3 py-1 bg-[#F5F5F2] text-[#0B0B0D] text-[11px] font-bold hover:bg-[#4680FF] hover:text-[#F5F5F2] cursor-pointer transition-colors"
                 title="닫기 (ESC)"
               >
                 <X className="w-3.5 h-3.5" />

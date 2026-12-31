@@ -3,9 +3,10 @@ import { Check, Edit3, ExternalLink, RotateCcw, Upload, X } from 'lucide-react';
 import { readUploadedFileAsDataUrl } from '../utils/lineArtProcessor';
 import { CatLoader } from './CatLoader';
 import {
-  fetchLetterIntroFromFirestore,
   saveLetterIntroToFirestore,
+  subscribeLetterIntro,
 } from '../firebase/archiveRepo';
+import { useResolvedFsMedia } from '../hooks/useLazyMediaUrl';
 
 export interface LetterIntroProfile {
   envelopeTag: string;
@@ -81,39 +82,50 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
   const savedTimerRef = useRef<number | null>(null);
   const cloudTimerRef = useRef<number | null>(null);
   const latestProfileRef = useRef<LetterIntroProfile>(profile);
+  const lastSavedProfileRef = useRef<LetterIntroProfile>(profile);
   const dirtyRef = useRef(false);
+  const isAdminRef = useRef(canEdit);
+
+  useEffect(() => {
+    isAdminRef.current = canEdit;
+  }, [canEdit]);
 
   useEffect(() => {
     latestProfileRef.current = profile;
   }, [profile]);
+
+  const resolvedStampUrl = useResolvedFsMedia(profile.stampImage || DEFAULT_STAMP_IMG, 'thumb');
 
   // Ensure editing turns off if not admin
   useEffect(() => {
     if (!canEdit && editing) setEditing(false);
   }, [canEdit, editing]);
 
-  // Fetch public letter profile from Firestore (fallback to local only for admin if server empty)
+  // Real-time subscription backed by Firestore local cache (single listener, never duplicates on login)
   useEffect(() => {
-    let alive = true;
-    fetchLetterIntroFromFirestore()
-      .then((remote) => {
-        if (!alive) return;
+    const unsubscribe = subscribeLetterIntro(
+      (remote) => {
+        if (dirtyRef.current) return;
         if (remote) {
-          setProfile({ ...DEFAULT_LETTER_PROFILE, ...remote });
-        } else if (canEdit) {
-          setProfile(loadLetterProfile());
+          const next = { ...DEFAULT_LETTER_PROFILE, ...remote };
+          setProfile(next);
+          lastSavedProfileRef.current = next;
+        } else if (isAdminRef.current) {
+          const local = loadLetterProfile();
+          setProfile(local);
+          lastSavedProfileRef.current = local;
         } else {
           setProfile(DEFAULT_LETTER_PROFILE);
+          lastSavedProfileRef.current = DEFAULT_LETTER_PROFILE;
         }
-      })
-      .catch(() => {
-        if (!alive) return;
-        setProfile(canEdit ? loadLetterProfile() : DEFAULT_LETTER_PROFILE);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [canEdit]);
+      },
+      () => {
+        if (dirtyRef.current) return;
+        setProfile(isAdminRef.current ? loadLetterProfile() : DEFAULT_LETTER_PROFILE);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
 
   // Sync mount/unmount with slide-out exit animation
   useEffect(() => {
@@ -163,6 +175,27 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [rendered, onClose, canEdit]);
 
+  const commitCloudSave = (target: LetterIntroProfile) => {
+    const rollbackTo = lastSavedProfileRef.current;
+    saveLetterIntroToFirestore(target)
+      .then((saved) => {
+        lastSavedProfileRef.current = saved;
+        setProfile((cur) => (cur.stampImage !== saved.stampImage ? { ...cur, stampImage: saved.stampImage } : cur));
+        setSavedFlag(true);
+        if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = window.setTimeout(() => setSavedFlag(false), 1400);
+      })
+      .catch((err) => {
+        console.error('Failed to save letter intro to Firestore:', err);
+        // Roll back optimistic edit on failure and inform user
+        setProfile(rollbackTo);
+        latestProfileRef.current = rollbackTo;
+        setSaveError(
+          err instanceof Error ? `${err.message} (변경 사항을 되돌렸습니다.)` : '서버 저장에 실패하여 변경 사항을 되돌렸습니다.'
+        );
+      });
+  };
+
   const flushCloudSave = () => {
     if (!canEdit || !dirtyRef.current) return;
     if (cloudTimerRef.current !== null) {
@@ -171,16 +204,7 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
     }
     dirtyRef.current = false;
     setSaveError(null);
-    saveLetterIntroToFirestore(latestProfileRef.current)
-      .then(() => {
-        setSavedFlag(true);
-        if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
-        savedTimerRef.current = window.setTimeout(() => setSavedFlag(false), 1600);
-      })
-      .catch((err) => {
-        console.error('Failed to save letter intro to Firestore:', err);
-        setSaveError(err instanceof Error ? err.message : '서버 저장에 실패했습니다.');
-      });
+    commitCloudSave(latestProfileRef.current);
   };
 
   const queueCloudSave = (next: LetterIntroProfile) => {
@@ -192,17 +216,8 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
     cloudTimerRef.current = window.setTimeout(() => {
       cloudTimerRef.current = null;
       dirtyRef.current = false;
-      saveLetterIntroToFirestore(next)
-        .then(() => {
-          setSavedFlag(true);
-          if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
-          savedTimerRef.current = window.setTimeout(() => setSavedFlag(false), 1400);
-        })
-        .catch((err) => {
-          console.error('Failed to save letter intro to Firestore:', err);
-          setSaveError(err instanceof Error ? err.message : '서버 저장에 실패했습니다.');
-        });
-    }, 900);
+      commitCloudSave(next);
+    }, 600);
   };
 
   const handleToggleEditing = () => {
@@ -236,14 +251,9 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
   const handleStampUpload = async (file: File | null) => {
     if (!canEdit || !file || !file.type.startsWith('image/')) return;
     setStampUploading(true);
-    setSaveError(null);
     try {
-      const dataUrl = await readUploadedFileAsDataUrl(file, 480, 0.86);
+      const dataUrl = await readUploadedFileAsDataUrl(file, 480, 0.88);
       updateField('stampImage', dataUrl);
-    } catch (err) {
-      setSaveError(
-        err instanceof Error ? err.message : '우표 이미지 처리에 실패했습니다.'
-      );
     } finally {
       setStampUploading(false);
     }
@@ -271,7 +281,7 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Bianco 자기소개 편지"
-      className={`fixed inset-0 z-[150] flex items-center justify-center p-4 sm:p-6 overflow-y-auto ${
+      className={`fixed inset-0 z-[150] flex items-center justify-center p-4 sm:p-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] overflow-y-auto ${
         closing ? 'pointer-events-none' : ''
       }`}
     >
@@ -416,8 +426,10 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
                       </div>
                     ) : (
                       <img
-                        src={profile.stampImage || DEFAULT_STAMP_IMG}
+                        src={resolvedStampUrl || DEFAULT_STAMP_IMG}
                         alt="빈티지 우표"
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover block"
                       />
@@ -433,11 +445,7 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
                     accept="image/png,image/jpeg,image/webp,image/gif"
                     className="hidden"
                     onChange={(e) => {
-                      handleStampUpload(e.target.files?.[0] ?? null).catch((err) => {
-                        setSaveError(
-                          err instanceof Error ? err.message : '우표 업로드에 실패했습니다.'
-                        );
-                      });
+                      handleStampUpload(e.target.files?.[0] ?? null).catch(() => {});
                       e.target.value = '';
                     }}
                   />
@@ -445,8 +453,10 @@ export const LetterIntroModal: React.FC<LetterIntroModalProps> = ({
               ) : (
                 <div className="relative block w-[74px] h-[82px] sm:w-[84px] sm:h-[92px] vintage-stamp-edge">
                   <img
-                    src={profile.stampImage || DEFAULT_STAMP_IMG}
+                    src={resolvedStampUrl || DEFAULT_STAMP_IMG}
                     alt="빈티지 우표"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover block"
                   />

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, RotateCcw, Upload, X } from 'lucide-react';
 import {
   PAIR_THEME_PRESETS,
@@ -11,6 +11,7 @@ import {
 import {
   createEmptyCharacter,
   createEmptyObjects,
+  INITIAL_PAIR_ARCHIVE,
 } from '../../pairArchive/seedPairs';
 import {
   fileToOptimizedDataUrl,
@@ -19,14 +20,16 @@ import {
 } from '../../pairArchive/storage';
 import { PairStageFolder } from './PairStageFolder';
 import { PairStampOverlay } from './PairStampOverlay';
-import { PairDetailSheet } from './PairDetailSheet';
-import { INITIAL_PAIR_ARCHIVE } from '../../pairArchive/seedPairs';
 import { useAuth } from '../../firebase/authContext';
 import {
   deletePairArchiveItemFromFirestore,
-  fetchPairArchiveFromFirestore,
   savePairArchiveItemToFirestore,
+  subscribePairArchive,
 } from '../../firebase/archiveRepo';
+
+const PairDetailSheet = lazy(() =>
+  import('./PairDetailSheet').then((m) => ({ default: m.PairDetailSheet }))
+);
 
 const OBJECT_SLOT_LABELS: { key: keyof PairObjects; label: string; hint: string }[] = [
   { key: 'folderImage', label: '서류철 이미지', hint: 'folderImage' },
@@ -44,7 +47,6 @@ const OBJECT_SLOT_LABELS: { key: keyof PairObjects; label: string; hint: string 
 export const PairArchiveWorkspace: React.FC = () => {
   const { isAdmin } = useAuth();
   const [pairs, setPairs] = useState<PairArchiveItem[]>(() => INITIAL_PAIR_ARCHIVE);
-  const [remoteLoaded, setRemoteLoaded] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [slideDirection, setSlideDirection] = useState<'next' | 'prev' | null>(null);
   const [stage, setStage] = useState<'list' | 'detail'>('list');
@@ -56,13 +58,18 @@ export const PairArchiveWorkspace: React.FC = () => {
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState(false);
 
+  const isAdminRef = useRef(isAdmin);
+  const pairsRef = useRef(pairs);
+  const lastSavedByIdRef = useRef<Map<string, PairArchiveItem>>(new Map());
+  const dirtyIdsRef = useRef<Set<string>>(new Set());
   const stampTimerRef = useRef<number | null>(null);
   const zoomTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const cloudSyncTimerRef = useRef<number | null>(null);
-  const hasHydrated = useRef(false);
-  const dirtyPairIdsRef = useRef<Set<string>>(new Set());
-  const pairsRef = useRef<PairArchiveItem[]>(pairs);
+
+  useEffect(() => {
+    isAdminRef.current = isAdmin;
+  }, [isAdmin]);
 
   useEffect(() => {
     pairsRef.current = pairs;
@@ -80,75 +87,89 @@ export const PairArchiveWorkspace: React.FC = () => {
     }
   }, [isAdmin, editing, themeOpen, objectsOpen]);
 
-  // Load public pair archive from Firestore
+  // Single real-time subscription backed by Firestore local cache (zero duplicate reads)
   useEffect(() => {
-    let alive = true;
-    fetchPairArchiveFromFirestore()
-      .then((remote) => {
-        if (!alive) return;
+    const unsubscribe = subscribePairArchive(
+      (remote) => {
+        if (dirtyIdsRef.current.size > 0) return;
         if (remote && remote.length > 0) {
           setPairs(remote);
-        } else if (isAdmin) {
-          setPairs(loadPairsFromStorage());
+          const nextMap = new Map<string, PairArchiveItem>();
+          remote.forEach((p) => nextMap.set(p.id, p));
+          lastSavedByIdRef.current = nextMap;
+        } else if (isAdminRef.current) {
+          const local = loadPairsFromStorage();
+          setPairs(local);
+          const nextMap = new Map<string, PairArchiveItem>();
+          local.forEach((p) => nextMap.set(p.id, p));
+          lastSavedByIdRef.current = nextMap;
         } else {
           setPairs(INITIAL_PAIR_ARCHIVE);
         }
-        setRemoteLoaded(true);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setPairs(isAdmin ? loadPairsFromStorage() : INITIAL_PAIR_ARCHIVE);
-        setRemoteLoaded(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [isAdmin]);
+      },
+      () => {
+        if (dirtyIdsRef.current.size > 0) return;
+        if (isAdminRef.current) {
+          setPairs(loadPairsFromStorage());
+        }
+      }
+    );
+    return () => unsubscribe();
+  }, []);
 
-  // Auto-save ONLY modified pairs directly to Firestore for verified admin (never localStorage)
-  useEffect(() => {
-    if (!remoteLoaded) return;
-    if (!hasHydrated.current) {
-      hasHydrated.current = true;
-      return;
-    }
-    if (!isAdmin) return;
-    if (dirtyPairIdsRef.current.size === 0) return;
+  // Save ONLY dirty items to Firestore with optimistic rollback on failure
+  const flushDirtyPairs = useCallback(() => {
+    if (!isAdminRef.current || dirtyIdsRef.current.size === 0) return;
+    const idsToSave = Array.from(dirtyIdsRef.current);
+    dirtyIdsRef.current.clear();
 
-    if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
-    cloudSyncTimerRef.current = window.setTimeout(() => {
-      cloudSyncTimerRef.current = null;
-      const pendingIds = Array.from(dirtyPairIdsRef.current);
-      dirtyPairIdsRef.current.clear();
-      if (pendingIds.length === 0) return;
+    const currentPairs = pairsRef.current;
+    idsToSave.forEach((id) => {
+      const idx = currentPairs.findIndex((p) => p.id === id);
+      if (idx < 0) return;
+      const target = currentPairs[idx];
+      const rollback = lastSavedByIdRef.current.get(id);
 
-      const currentPairs = pairsRef.current;
-      const tasks = pendingIds
-        .map((id) => {
-          const idx = currentPairs.findIndex((p) => p.id === id);
-          if (idx === -1) return null;
-          return savePairArchiveItemToFirestore(currentPairs[idx], idx);
-        })
-        .filter((t): t is Promise<void> => t !== null);
-
-      if (tasks.length === 0) return;
-
-      Promise.all(tasks)
-        .then(() => {
+      savePairArchiveItemToFirestore(target, idx)
+        .then((saved) => {
+          lastSavedByIdRef.current.set(id, saved);
+          setPairs((prev) =>
+            prev.map((item) => {
+              if (item.id !== id) return item;
+              if (item.updatedAt !== target.updatedAt) return item;
+              return saved;
+            })
+          );
           setStorageWarning(null);
           setSavedToast(true);
           if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
           toastTimerRef.current = window.setTimeout(() => setSavedToast(false), 1400);
         })
         .catch((err) => {
+          if (rollback) {
+            setPairs((prev) => prev.map((item) => (item.id === id ? rollback : item)));
+          }
           setStorageWarning(
             err instanceof Error
-              ? `서버 저장 실패: ${err.message}`
-              : '서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+              ? `저장 실패: ${err.message} (변경 사항을 되돌렸습니다.)`
+              : '서버 저장에 실패하여 변경 사항을 되돌렸습니다.'
           );
         });
-    }, 700);
-  }, [pairs, isAdmin, remoteLoaded]);
+    });
+  }, []);
+
+  const markPairDirty = useCallback(
+    (id: string) => {
+      if (!isAdminRef.current) return;
+      dirtyIdsRef.current.add(id);
+      if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        cloudSyncTimerRef.current = null;
+        flushDirtyPairs();
+      }, 600);
+    },
+    [flushDirtyPairs]
+  );
 
   // Clear timers on unmount
   useEffect(() => {
@@ -217,11 +238,10 @@ export const PairArchiveWorkspace: React.FC = () => {
 
   const handleUpdatePair = (patch: Partial<PairArchiveItem>) => {
     if (!activePair) return;
-    const targetId = activePair.id;
     const now = new Date().toISOString();
-    dirtyPairIdsRef.current.add(targetId);
+    markPairDirty(activePair.id);
     setPairs((prev) =>
-      prev.map((p) => (p.id === targetId ? { ...p, ...patch, updatedAt: now } : p))
+      prev.map((p) => (p.id === activePair.id ? { ...p, ...patch, updatedAt: now } : p))
     );
   };
 
@@ -257,11 +277,13 @@ export const PairArchiveWorkspace: React.FC = () => {
       title: `Untitled ${String(num).padStart(2, '0')}`,
       subtitle: `Archival File · ${preset.label}`,
       stampText: 'CONFIDENTIAL',
-      dateLabel: new Date().toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      }).toUpperCase(),
+      dateLabel: new Date()
+        .toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+        .toUpperCase(),
       archiveNote: '새로 추가된 페어 파일입니다. 편집 모드에서 제목, 설명, 캐릭터 정보를 입력해 보세요.',
       theme: { ...preset.colors },
       objects: createEmptyObjects(),
@@ -270,8 +292,8 @@ export const PairArchiveWorkspace: React.FC = () => {
       updatedAt: new Date().toISOString(),
     };
     const nextIdx = pairs.length;
-    dirtyPairIdsRef.current.add(newPair.id);
     setPairs((prev) => [...prev, newPair]);
+    markPairDirty(newPair.id);
     setSlideDirection('next');
     setActiveIndex(nextIdx);
     setEditing(true);
@@ -280,16 +302,22 @@ export const PairArchiveWorkspace: React.FC = () => {
 
   const handleDeletePair = (id: string) => {
     if (!isAdmin || pairs.length <= 1) return;
-    dirtyPairIdsRef.current.delete(id);
+    const snapshot = pairs;
+    dirtyIdsRef.current.delete(id);
     setPairs((prev) => prev.filter((p) => p.id !== id));
     setActiveIndex((prev) => Math.max(0, Math.min(prev, pairs.length - 2)));
-    deletePairArchiveItemFromFirestore(id).catch((err) => {
-      setStorageWarning(
-        err instanceof Error
-          ? `서버 삭제 실패: ${err.message}`
-          : '서버에서 페어 파일을 삭제하지 못했습니다.'
-      );
-    });
+    deletePairArchiveItemFromFirestore(id)
+      .then(() => {
+        lastSavedByIdRef.current.delete(id);
+      })
+      .catch((err) => {
+        setPairs(snapshot);
+        setStorageWarning(
+          err instanceof Error
+            ? `삭제 실패: ${err.message} (변경 사항을 되돌렸습니다.)`
+            : '삭제에 실패하여 되돌렸습니다.'
+        );
+      });
   };
 
   const handleUploadObjectPng = async (key: keyof PairObjects, file: File) => {
@@ -347,26 +375,37 @@ export const PairArchiveWorkspace: React.FC = () => {
           }}
         />
       ) : (
-        <PairDetailSheet
-          pair={activePair}
-          editing={isAdmin && editing}
-          canEdit={isAdmin}
-          onToggleEditing={() => {
-            if (isAdmin) setEditing((v) => !v);
-          }}
-          onClose={() => {
-            setThemeOpen(false);
-            setObjectsOpen(false);
-            setStage('list');
-          }}
-          onOpenThemePopover={() => {
-            if (!isAdmin) return;
-            setObjectsOpen(false);
-            setThemeOpen((v) => !v);
-          }}
-          onUpdatePair={handleUpdatePair}
-          onUpdateCharacter={handleUpdateCharacter}
-        />
+        <Suspense
+          fallback={
+            <div
+              style={{ backgroundColor: activePair.theme.deskBg }}
+              className="w-full min-h-[calc(100vh-3.5rem)] flex items-center justify-center p-8"
+            >
+              <div className="w-full max-w-[1180px] h-[72vh] rounded-sm skeleton-shimmer-dark" />
+            </div>
+          }
+        >
+          <PairDetailSheet
+            pair={activePair}
+            editing={isAdmin && editing}
+            canEdit={isAdmin}
+            onToggleEditing={() => {
+              if (isAdmin) setEditing((v) => !v);
+            }}
+            onClose={() => {
+              setThemeOpen(false);
+              setObjectsOpen(false);
+              setStage('list');
+            }}
+            onOpenThemePopover={() => {
+              if (!isAdmin) return;
+              setObjectsOpen(false);
+              setThemeOpen((v) => !v);
+            }}
+            onUpdatePair={handleUpdatePair}
+            onUpdateCharacter={handleUpdateCharacter}
+          />
+        </Suspense>
       )}
 
       {/* Stage 2 Transition: Distressed Red Ink Stamp Slam Overlay */}
@@ -545,15 +584,7 @@ export const PairArchiveWorkspace: React.FC = () => {
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           e.target.value = '';
-                          if (file) {
-                            handleUploadObjectPng(key, file).catch((err) => {
-                              setStorageWarning(
-                                err instanceof Error
-                                  ? `이미지 업로드 실패: ${err.message}`
-                                  : '이미지 업로드에 실패했습니다.'
-                              );
-                            });
-                          }
+                          if (file) handleUploadObjectPng(key, file).catch(() => {});
                         }}
                       />
                     </label>
@@ -579,25 +610,25 @@ export const PairArchiveWorkspace: React.FC = () => {
       {isAdmin && savedToast && (
         <div
           aria-live="polite"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] inline-flex items-center gap-1.5 px-3 py-1 bg-[#1D1714]/92 text-[#F3EDE3] font-ibm-mono text-[10px] tracking-[0.1em] shadow-lg"
+          className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[70] inline-flex items-center gap-1.5 px-3 py-1 bg-[#1D1714]/92 text-[#F3EDE3] font-ibm-mono text-[10px] tracking-[0.1em] shadow-lg"
         >
           <Check className="w-3 h-3 text-[#C59A6B]" />
           <span>자동 저장됨</span>
         </div>
       )}
 
-      {/* Server save / upload error warning */}
+      {/* Storage / save error alert */}
       {storageWarning && (
         <div
           role="alert"
-          className="fixed bottom-4 right-4 z-[90] max-w-sm bg-[#3A1416] border border-[#F87171] text-[#FEE2E2] px-3.5 py-2.5 text-xs flex items-start gap-2 shadow-xl"
+          className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] left-[max(1rem,env(safe-area-inset-left))] sm:left-auto z-[90] sm:max-w-sm bg-[#3A1416] border border-[#F87171] text-[#FEE2E2] px-3.5 py-2.5 text-xs flex items-start gap-2 shadow-xl"
         >
           <AlertCircle className="w-4 h-4 text-[#FCA5A5] shrink-0 mt-0.5" />
           <span className="flex-1 leading-relaxed">{storageWarning}</span>
           <button
             type="button"
             onClick={() => setStorageWarning(null)}
-            className="cursor-pointer opacity-75 hover:opacity-100"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 -mr-2 -my-2 sm:m-0 flex items-center justify-center cursor-pointer opacity-75 hover:opacity-100"
             aria-label="알림 닫기"
           >
             <X className="w-3.5 h-3.5" />

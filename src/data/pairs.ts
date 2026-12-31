@@ -202,6 +202,21 @@ export function loadBlueprintPairs(): BlueprintPairItem[] {
   }
 }
 
+export function saveBlueprintPairs(pairs: BlueprintPairItem[]): { ok: boolean; error?: string } {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(pairs));
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `저장 공간(localStorage)이 부족합니다: ${err.message}`
+          : '브라우저 저장에 실패했습니다. 이미지 크기를 줄여 주세요.',
+    };
+  }
+}
+
 export function generateBlueprintPairId(): string {
   return `bp-pair-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }

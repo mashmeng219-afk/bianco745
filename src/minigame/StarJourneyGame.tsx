@@ -84,9 +84,10 @@ export const StarJourneyGame: React.FC = () => {
     saveGameState(state);
   }, [state]);
 
-  // 1초마다 현재 시각 갱신 및 방치 이벤트 정산
+  // 1초마다 현재 시각 갱신 및 방치 이벤트 정산 (숨겨진 탭에서는 일시 정지)
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       const t = Date.now();
       setNow(t);
       setState((prev) => tickGameState(prev, t));
@@ -97,6 +98,7 @@ export const StarJourneyGame: React.FC = () => {
   // 앱 재활성화 시 즉시 정산
   useEffect(() => {
     const syncNow = () => {
+      if (document.hidden) return;
       const t = Date.now();
       setNow(t);
       setState((prev) => tickGameState(prev, t));
@@ -109,9 +111,10 @@ export const StarJourneyGame: React.FC = () => {
     };
   }, []);
 
-  // 키아라가 마당에 있을 때 가끔 혼잣말로 조합 힌트 표시
+  // 키아라가 마당에 있을 때 가끔 혼잣말로 조합 힌트 표시 (숨겨진 탭에서는 정지)
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       const undiscovered = SECRET_COMBOS.filter(
         (c) => !state.discoveredComboIds.includes(c.id)
       );
